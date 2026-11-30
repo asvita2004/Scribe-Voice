@@ -89,7 +89,7 @@ export default {
   // Spoken guidance.
   messages: {
     welcome: 'Exam started.',
-    howTo: 'The microphone is listening for commands. Say Hey, start, or tap the big button, to write your answer. Say Hey, then a command, for example Hey, next question. Say Hey, list commands, to hear the list.',
+    howTo: 'Say Hey, start, to write your answer, and Hey, next question, to move on. Say Hey, list commands, for more.',
     howToHandsFree: 'Hands-free mode. Say Hey, start, to begin writing, and Hey, stop, to stop. Say Hey, list commands, to hear the list.',
     questionHeader: 'Question {n} of {total}.',
     marks: '{marks} marks.',
