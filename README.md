@@ -1,5 +1,9 @@
 # Scribe Voice – a voice scribe for exams
 
+**Live demo:** https://scribe-voice.onrender.com (open in Microsoft Edge or Chrome; demo logins are shown on the login page). It runs with basic features, without an API key. The free server sleeps when idle, so the first visit can take about a minute.
+
+**Team The Voice:** Asvita Selvakumar · Kusuma Dulam
+
 A free, multilingual voice scribe that lets students with disabilities write exams **on their own, in their own language**.
 The app reads each question aloud, the student answers by voice, edits and checks the answer by voice, and submits.
 One helper supervises the whole room.
