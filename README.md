@@ -38,7 +38,7 @@ One helper supervises the whole room.
 
 ## Quick start (local)
 
-Requirements: **Node.js 20.12+** and **Google Chrome** (for speech recognition).
+Requirements: **Node.js 22.13+** and **Google Chrome** (for speech recognition).
 
 ```bash
 npm install
@@ -199,7 +199,7 @@ These settings are applied automatically from the chosen condition(s) – the he
 ## Architecture
 
 ```
-Browser (Chrome)                                   Node.js 20 + Express                SQLite
+Browser (Chrome)                                   Node.js 22 + Express                SQLite
 ┌──────────────────────────────────────┐          ┌──────────────────────────┐       ┌───────────────┐
 │ exam.js   controller                 │  fetch   │ routes/student.js (token)│       │ schools       │
 │ ├ speech.js   Web Speech + TTS       │ ───────▶ │ routes/helper.js (login) │ ────▶ │ helpers       │

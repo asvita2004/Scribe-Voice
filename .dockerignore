@@ -4,3 +4,7 @@ data/*.db*
 .git
 tests
 .e2e-tmp
+.e2e-shots
+data/tts-cache
+docs
+*.log

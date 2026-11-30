@@ -1,12 +1,12 @@
 # ---- build stage: compile the native SQLite module ----
-FROM node:20-alpine AS deps
+FROM node:22-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 # ---- runtime stage ----
-FROM node:20-alpine
+FROM node:22-alpine
 ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/app/data

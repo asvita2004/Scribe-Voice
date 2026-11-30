@@ -12,7 +12,7 @@
     "test:browser": "node tests/browser/e2e.mjs"
   },
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22.13"
   },
   "license": "MIT",
   "dependencies": {

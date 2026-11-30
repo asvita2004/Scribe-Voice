@@ -1,7 +1,7 @@
 services:
-  pesi-ezhuthu:
+  scribe-voice:
     build: .
-    image: pesi-ezhuthu:latest
+    image: scribe-voice:latest
     ports:
       - "3000:3000"
     # .env is optional: the app starts with safe defaults without it.
@@ -11,8 +11,8 @@ services:
     environment:
       DATA_DIR: /app/data
     volumes:
-      - pesi-data:/app/data   # SQLite database survives container restarts
+      - scribe-data:/app/data   # SQLite database survives container restarts
     restart: unless-stopped
 
 volumes:
-  pesi-data:
+  scribe-data:
