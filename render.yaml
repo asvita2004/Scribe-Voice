@@ -1,7 +1,7 @@
 # Render blueprint (https://render.com/docs/blueprint-spec). Render provides HTTPS, which the microphone needs.
 services:
   - type: web
-    name: pesi-ezhuthu
+    name: scribe-voice
     runtime: docker
     plan: free
     healthCheckPath: /api/health
@@ -10,5 +10,9 @@ services:
         value: production
       - key: SESSION_SECRET
         generateValue: true
+      # Optional: full voice (Sarvam). Render asks for the value in its dashboard; it is never stored in the code.
+      # Leave it empty and the app runs with basic features (browser speech).
+      - key: SARVAM_API_KEY
+        sync: false
       # Free instances have no persistent disk: the database resets on redeploy (fine for demos).
       # On a paid plan, add a disk mounted at /app/data to keep exam records.
