@@ -62,7 +62,7 @@ function render(d) {
     ),
     el('footer', {},
       el('p', { style: 'margin:0 0 .3rem' },
-        'Answers were dictated by the student and transcribed word for word by browser speech recognition (Exact mode). ' +
+        'Answers were dictated by the student and transcribed word for word by speech recognition (Exact mode). ' +
         'No AI rewriting, correction or summarising was applied. Recognition errors the student did not correct are shown as recognised.'),
       el('p', { style: 'margin:0' },
         `Integrity record: ${d.integrity.edits} answer edits · ${d.integrity.helpRequests} help requests · ${d.integrity.pauses} pauses. ` +
