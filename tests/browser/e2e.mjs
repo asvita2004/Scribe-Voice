@@ -197,6 +197,13 @@ try {
   await go('/');
   await shot('01-landing-desktop', { width: 1280, height: 860, mobile: false });
   await shot('01-landing-phone');
+  // No API key on this server: red banner says it runs with basic features; × closes it.
+  await waitFor('document.querySelector(".key-banner")', 'no-key banner shown');
+  assert.match(await evaluate('document.querySelector(".key-banner").textContent'), /No API key set – running with basic features/);
+  await shot('00-no-key-banner', { width: 1280, height: 860, mobile: false });
+  await evaluate(`document.querySelector('.key-banner-close').click()`);
+  assert.equal(await evaluate('!!document.querySelector(".key-banner")'), false, 'closed with ×');
+  step('no API key: red "basic features" banner, closable');
   // Teacher / Helper: the guided tour starts on the "Staff login" link at the top right.
   await evaluate(`document.querySelector('.role-btn[data-role=teacher]').click()`);
   await waitFor('document.querySelector(".cm-title")?.textContent === "Teachers log in here"', 'tour starts at Staff login');
