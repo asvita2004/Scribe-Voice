@@ -1,0 +1,124 @@
+// Student exam API. A student device is authorised by the session's secret access token
+// (sent in the X-Exam-Token header), never by a password. One token = one student session.
+import express from 'express';
+import { HttpError, asyncHandler, badRequest, integer, text } from '../util.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { buildAnswerSheet } from './sheet.js';
+
+export function createStudentRouter(services) {
+  const { exams, answers, assists, integrity, verifyPin, voice, intent } = services;
+  const router = express.Router();
+
+  const joinLimiter = rateLimit({ windowMs: 60_000, max: 20 });
+  const pinLimiter = rateLimit({ windowMs: 5 * 60_000, max: 8, message: 'Too many PIN attempts. Wait 5 minutes.' });
+
+  // Exchange the 6-character join code (typed on the student phone) for the session token.
+  router.post('/join', joinLimiter, (req, res) => {
+    const code = text(req.body?.code, { name: 'Exam code', max: 12 }).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const s = exams.byCode(code);
+    if (!s || !['ready', 'active', 'paused'].includes(s.status)) {
+      throw new HttpError(404, 'No open exam was found for that code. Check the code with your helper.');
+    }
+    integrity.log(s.id, 'opened_on_device', { via: 'join_code' }, 'student');
+    res.json({ url: `/exam.html?t=${encodeURIComponent(s.access_token)}` });
+  });
+
+  // Everything below needs a valid exam token.
+  router.use((req, res, next) => {
+    const s = exams.getByToken(req.get('X-Exam-Token'));
+    if (!s) return next(new HttpError(401, 'This exam link is not valid. Ask your helper for a new one.'));
+    req.examSession = s;
+    next();
+  });
+
+  router.get('/state', (req, res) => {
+    const s = req.examSession;
+    res.json({ ...exams.details(s), answers: answers.forSession(s.id), help: assists.status(s.id), cloudVoice: voice.status(), naturalCommands: Boolean(intent?.enabled) });
+  });
+
+  // Cloud speech for the exam page (only when SARVAM_API_KEY is set). Limits keep one device from running up costs.
+  const voiceLimiter = rateLimit({ windowMs: 60_000, max: 90, keyFn: (req) => req.examSession.id, message: 'Too many speech requests. Please slow down.' });
+  const voiceOpen = (req) => {
+    if (!['ready', 'active', 'paused'].includes(req.examSession.status)) throw new HttpError(409, 'This exam is closed.');
+  };
+
+  router.post('/voice/tts', voiceLimiter, asyncHandler(async (req, res) => {
+    voiceOpen(req);
+    const audio = await voice.tts({ text: req.body?.text, lang: req.body?.lang, pace: req.body?.pace });
+    res.set('Cache-Control', 'private, max-age=86400').type('audio/mpeg').send(audio);
+  }));
+
+  // Natural command → action. Only the command words are sent (never the answer).
+  router.post('/voice/intent', voiceLimiter, asyncHandler(async (req, res) => {
+    voiceOpen(req);
+    const c = req.body?.context || {};
+    const out = await intent.understand(String(req.body?.text || ''), {
+      dictating: Boolean(c.dictating),
+      confirming: Boolean(c.confirming),
+      beginning: Boolean(c.beginning),
+      questionCount: Math.min(500, Math.max(1, Number(c.questionCount) || 1)),
+    });
+    res.json(out);
+  }));
+
+  router.post('/voice/stt', voiceLimiter, express.raw({ type: ['audio/*'], limit: '2mb' }), asyncHandler(async (req, res) => {
+    voiceOpen(req);
+    if (!Buffer.isBuffer(req.body)) throw badRequest('Send the audio as audio/wav.');
+    const out = await voice.stt({ audio: req.body, mime: req.get('Content-Type'), lang: String(req.query.lang || '') });
+    res.json(out);
+  }));
+
+  // Lightweight poll used every few seconds by the exam screen.
+  router.get('/status', (req, res) => {
+    const s = req.examSession;
+    const d = exams.details(s);
+    res.json({ status: s.status, endReason: s.end_reason, timing: d.timing, serverNow: d.serverNow, help: assists.status(s.id) });
+  });
+
+  router.post('/question', (req, res) => {
+    exams.setCurrentQuestion(req.examSession, integer(req.body?.index, { name: 'Question', min: 0, max: 1000 }));
+    res.json({ ok: true });
+  });
+
+  router.put('/answers/:questionId', (req, res) => {
+    const qid = integer(req.params.questionId, { name: 'Question id', min: 1, max: Number.MAX_SAFE_INTEGER });
+    const out = answers.save(req.examSession, qid, req.body?.text, req.body?.action);
+    res.json(out);
+  });
+
+  router.post('/help', (req, res) => {
+    res.json(assists.request(req.examSession));
+  });
+
+  router.post('/submit', (req, res) => {
+    if (req.body?.confirm !== true) throw badRequest('Submission must be confirmed.');
+    const s = exams.submit(req.examSession);
+    res.json({ status: s.status, submittedAt: s.submitted_at });
+  });
+
+  // Helper actions performed on the student's phone. Requires a helper PIN.
+  router.post(
+    '/helper-action',
+    pinLimiter,
+    asyncHandler(async (req, res) => {
+      const s = req.examSession;
+      const action = req.body?.action;
+      if (!['start', 'pause', 'resume', 'end'].includes(action)) throw badRequest('Unknown action.');
+      const helperId = await verifyPin(s.school_id, req.body?.pin);
+      if (!helperId) {
+        integrity.log(s.id, 'helper_pin_failed', { action }, 'student');
+        throw new HttpError(403, 'Incorrect PIN.');
+      }
+      const updated = exams.transition(s, action, `helper:${helperId}`);
+      res.json({ status: updated.status });
+    }),
+  );
+
+  router.get('/sheet', (req, res) => {
+    const s = req.examSession;
+    if (!['submitted', 'ended'].includes(s.status)) throw badRequest('The answer sheet is available after you submit.');
+    res.json(buildAnswerSheet(services, s));
+  });
+
+  return router;
+}

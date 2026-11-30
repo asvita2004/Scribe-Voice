@@ -1,0 +1,18 @@
+services:
+  pesi-ezhuthu:
+    build: .
+    image: pesi-ezhuthu:latest
+    ports:
+      - "3000:3000"
+    # .env is optional: the app starts with safe defaults without it.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - pesi-data:/app/data   # SQLite database survives container restarts
+    restart: unless-stopped
+
+volumes:
+  pesi-data:

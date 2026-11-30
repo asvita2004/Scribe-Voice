@@ -1,0 +1,683 @@
+// Browser end-to-end test: drives real (headless) Chrome through the full exam journey.
+// The microphone and text-to-speech are replaced by stubs so the test is repeatable:
+// window.__speak("...") delivers a "recognised" utterance; window.__said records what the app spoke.
+//
+// Usage:  node tests/browser/e2e.mjs [--chrome "C:/path/to/chrome.exe"] [--shots ./shots]
+// Starts its own server on a temporary database. Not part of `npm test` because it needs Chrome.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { openDatabase } from '../../server/db.js';
+import { createApp } from '../../server/app.js';
+
+const args = process.argv.slice(2);
+const argVal = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+const CHROME =
+  argVal('--chrome') ||
+  process.env.CHROME_PATH ||
+  ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p));
+const SHOTS = argVal('--shots');
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Temporary database + Chrome profile live inside the project (not the system temp drive, which may be
+// small), and leftovers from earlier runs are cleared first – Chrome on Windows can hold files open.
+const tmpRoot = path.resolve('.e2e-tmp');
+try {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+} catch {
+  /* still locked from a previous run – a new subfolder is used below */
+}
+fs.mkdirSync(tmpRoot, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(tmpRoot, 'run-'));
+const db = openDatabase(path.join(tmp, 'data'));
+const { app } = createApp(db, { root: path.resolve('.'), sessionSecret: null, sessionMaxAgeMs: 3600e3, trustProxy: '', wisprApiKey: '', wisprApiUrl: '', seedDemo: true });
+const server = await new Promise((r) => {
+  const s = app.listen(0, () => r(s));
+});
+const BASE = `http://localhost:${server.address().port}`;
+
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9333', `--user-data-dir=${path.join(tmp, 'chrome')}`, '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+
+let wsUrl;
+for (let i = 0; i < 50 && !wsUrl; i++) {
+  try {
+    wsUrl = (await (await fetch('http://127.0.0.1:9333/json/version')).json()).webSocketDebuggerUrl;
+  } catch {
+    await sleep(200);
+  }
+}
+assert.ok(wsUrl, 'Chrome did not start');
+
+// ---------- minimal CDP client ----------
+const ws = new WebSocket(wsUrl);
+await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+let nextId = 1;
+const pending = new Map();
+const listeners = [];
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) {
+    const { resolve, reject } = pending.get(m.id);
+    pending.delete(m.id);
+    m.error ? reject(new Error(m.error.message)) : resolve(m.result);
+  } else if (m.method) listeners.forEach((fn) => fn(m));
+});
+const send = (method, params = {}, sessionId) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+  });
+
+const errors = [];
+const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+const page = (method, params) => send(method, params, sessionId);
+listeners.push((m) => {
+  if (m.sessionId !== sessionId) return;
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/fonts\.g/.test(m.params.entry.url || '')) {
+    // 4xx responses we trigger on purpose are fine; real script errors are not.
+    if (!/status of 4\d\d/.test(m.params.entry.text)) errors.push(m.params.entry.text);
+  }
+});
+await page('Runtime.enable');
+await page('Page.enable');
+await page('Log.enable');
+
+const FAKE_SPEECH = `
+  window.__said = [];
+  window.__recs = [];
+  class FakeRec {
+    constructor() { window.__recs.push(this); window.__rec = this; }
+    start() { this.running = true; setTimeout(() => this.onstart && this.onstart(), 5); }
+    stop() { if (!this.running) return; this.running = false; setTimeout(() => this.onend && this.onend(), 5); }
+    abort() { this.stop(); }
+  }
+  window.webkitSpeechRecognition = FakeRec;
+  window.SpeechRecognition = FakeRec;
+  window.__speak = (text) => {
+    const r = [...window.__recs].reverse().find((x) => x.running);
+    if (!r) throw new Error('recognition is not running');
+    const res = [{ transcript: text, confidence: 0.9 }];
+    res.isFinal = true;
+    r.onresult({ resultIndex: 0, results: [res] });
+  };
+  // Deliver a final result recognised in a given language (to the newest recogniser in that language,
+  // even if it was just stopped – Chrome also delivers pending words after stop()).
+  window.__finalIn = (lang, text) => {
+    const r = [...window.__recs].reverse().find((x) => x.lang === lang);
+    if (!r) throw new Error('no recogniser for ' + lang);
+    const res = [{ transcript: text, confidence: 0.9 }];
+    res.isFinal = true;
+    r.onresult({ resultIndex: 0, results: [res] });
+  };
+  // Text Chrome shows while the student is still talking (not final yet).
+  window.__interim = (text) => {
+    const r = [...window.__recs].reverse().find((x) => x.running);
+    if (!r) throw new Error('recognition is not running');
+    const res = [{ transcript: text, confidence: 0.5 }];
+    res.isFinal = false;
+    r.onresult({ resultIndex: 0, results: [res] });
+  };
+  const voices = [
+    { name: 'Google English India', lang: 'en-IN', localService: true },
+    { name: 'Google Tamil', lang: 'ta-IN', localService: true },
+    { name: 'Google Hindi', lang: 'hi-IN', localService: true },
+  ];
+  // localStorage.pe_test_no_ta simulates a laptop without a Tamil voice.
+  speechSynthesis.getVoices = () => (localStorage.getItem('pe_test_no_ta') ? voices.filter((v) => v.lang !== 'ta-IN') : voices);
+  speechSynthesis.speak = (u) => {
+    window.__said.push(u.text);
+    const words = [...u.text.matchAll(/\\S+/g)];
+    words.forEach((w, i) => setTimeout(() => u.onboundary && u.onboundary({ name: 'word', charIndex: w.index }), i * 2));
+    setTimeout(() => u.onend && u.onend({}), 15 + words.length * 2);
+  };
+  speechSynthesis.cancel = () => {};
+`;
+await page('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_SPEECH });
+
+async function evaluate(expr) {
+  const r = await page('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(`${expr}\n→ ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+  return r.result.value;
+}
+async function waitFor(expr, label, ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try {
+      if (await evaluate(expr)) return;
+    } catch {
+      /* page navigating */
+    }
+    await sleep(100);
+  }
+  throw new Error(`Timed out waiting for: ${label || expr}`);
+}
+async function go(url) {
+  await page('Page.navigate', { url: BASE + url });
+  await waitFor('document.readyState === "complete"', `load ${url}`);
+}
+async function shot(name, { width = 412, height = 915, mobile = true } = {}) {
+  if (!SHOTS) return;
+  await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+  await sleep(350);
+  const { data } = await page('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+  fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+}
+const desktop = () => page('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+const phone = () => page('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
+const said = () => evaluate('window.__said.join(" | ")');
+const answer = () => evaluate('document.querySelector("#answer").value');
+const notSpeaking = 'document.querySelector("#listen-state").dataset.state !== "speaking"';
+async function speak(text) {
+  await waitFor(notSpeaking, 'app finished speaking');
+  await waitFor('window.__recs.some((r) => r.running)', 'recognition running');
+  await evaluate(`window.__speak(${JSON.stringify(text)})`);
+  await sleep(120);
+  await waitFor(notSpeaking, 'app finished speaking');
+}
+/** Speak while the microphone is listening in a specific language (it switches between English and the student's). */
+async function speakIn(lang, text) {
+  await waitFor(notSpeaking, 'app finished speaking');
+  await waitFor(`window.__recs.some((r) => r.running && r.lang === '${lang}')`, `listening in ${lang}`);
+  await evaluate(`window.__finalIn('${lang}', ${JSON.stringify(text)})`);
+  await sleep(120);
+  await waitFor(notSpeaking, 'app finished speaking');
+}
+const listeningIn = (lang) => waitFor(`window.__recs.some((r) => r.running && r.lang === '${lang}')`, `listening in ${lang}`);
+const step = (t) => console.log(`  ✓ ${t}`);
+
+try {
+  // ---------- landing & login ----------
+  await desktop();
+  await go('/');
+  await shot('01-landing-desktop', { width: 1280, height: 860, mobile: false });
+  await shot('01-landing-phone');
+  // Teacher / Helper: the guided tour starts on the "Staff login" link at the top right.
+  await evaluate(`document.querySelector('.role-btn[data-role=teacher]').click()`);
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Teachers log in here"', 'tour starts at Staff login');
+  assert.equal(await evaluate('document.querySelector(".cm-next").textContent'), 'Continue to login');
+  assert.equal(await evaluate('document.querySelector("#staff-link").getAttribute("href")'), '/login.html?next=%2Fteacher.html%3Ftour%3D1');
+  await shot('01a-staff-login-spotlight', { width: 1280, height: 860, mobile: false });
+  await evaluate(`document.querySelector('.cm-end').click()`);
+  await waitFor('!document.querySelector(".cm-tip")');
+  assert.equal(await evaluate('document.querySelector("#staff-link").getAttribute("href")'), '/login.html', 'End tour: plain Staff login link again');
+  step('teacher/helper: tour starts by spotlighting "Staff login" (top right)');
+  // Start page tour: "Who are you?" → a tour for that role.
+  assert.equal(await evaluate('document.querySelectorAll(".role-btn").length'), 3);
+  await evaluate(`document.querySelector('.role-btn[data-role=student]').click()`);
+  await waitFor('!document.querySelector("#tour-view").hidden', 'student tour');
+  assert.equal(await evaluate('document.querySelector("#staff-link").hidden'), true, 'students do not see the staff login');
+  assert.equal(await evaluate('document.querySelector("#tour-progress").textContent'), 'Step 1 of 6');
+  // Voice: "Hey" + natural words move through the student tour; speech without "Hey" is ignored.
+  const tourSay = async (t) => {
+    await waitFor('window.__recs.some((r) => r.running)', 'tour listening');
+    await evaluate(`window.__speak(${JSON.stringify(t)})`);
+  };
+  const progress = (n) => waitFor(`document.querySelector("#tour-progress").textContent === "Step ${n} of 6"`, `tour step ${n}`);
+  await tourSay('hey next please');
+  await progress(2);
+  await tourSay('hey go back');
+  await progress(1);
+  await tourSay('the next one is nice'); // no "Hey": not a command
+  await sleep(400);
+  assert.equal(await evaluate('document.querySelector("#tour-progress").textContent'), 'Step 1 of 6');
+  await tourSay('hey skip the tour');
+  await progress(6);
+  await tourSay('hey back');
+  await progress(5);
+  await evaluate(`document.querySelector('#tour-back').click()`);
+  await evaluate(`document.querySelector('#tour-back').click()`);
+  await evaluate(`document.querySelector('#tour-back').click()`);
+  await evaluate(`document.querySelector('#tour-back').click()`);
+  await progress(1);
+  step('student tour by voice: "Hey, next please" / "Hey, go back" / "Hey, skip the tour"');
+  await evaluate(`document.querySelector('#tour-next').click()`);
+  assert.equal(await evaluate('document.querySelector("#tour-title").textContent'), 'Listen to the question');
+  await evaluate(`document.querySelector('#tour-skip').click()`);
+  await waitFor('!document.querySelector("#join-form").hidden', 'last step: join the exam');
+  assert.equal(await evaluate('document.activeElement.id'), 'code', 'focus goes to the exam code');
+  await shot('01b-tour-student-join');
+  // Teachers and helpers: log in, then a guided tour on the real page.
+  const switchLinks = await evaluate(`[...document.querySelectorAll('#tour-switch a')].map((a) => a.getAttribute('href'))`);
+  assert.deepEqual(switchLinks, ['/login.html?next=%2Fteacher.html%3Ftour%3D1', '/login.html?next=%2Fdashboard.html%3Ftour%3D1']);
+  step('start page: who are you → spoken student tour (no staff login); teacher/helper → login + guided tour');
+  await phone();
+  await go('/login.html');
+  await waitFor('!document.querySelector("#demo-hint").hidden', 'demo hint');
+  await evaluate(`document.querySelector('#username').value='helper'; document.querySelector('#password').value='wrong'; document.querySelector('#login-form').requestSubmit()`);
+  await waitFor('!document.querySelector("#login-error").hidden', 'login error shown');
+  assert.match(await evaluate('document.querySelector("#login-error").textContent'), /Incorrect/);
+  step('invalid login shows an error');
+  await evaluate(`document.querySelector('#password').value='demo1234'; document.querySelector('#login-form').requestSubmit()`);
+  await waitFor('location.pathname === "/dashboard.html"', 'dashboard after login');
+  step('valid login opens the dashboard');
+  // Guided tour (spotlight + card) from the "Take the tour" button.
+  await waitFor('document.querySelector("#tour-btn")', 'tour button');
+  await evaluate(`document.querySelector('#tour-btn').click()`);
+  await waitFor('document.querySelector(".cm-tip .cm-title")?.textContent === "Add a student"', 'guided tour step 1');
+  assert.equal(await evaluate('document.querySelector(".cm-count").textContent'), '1 of 6');
+  await waitFor('document.activeElement.classList.contains("cm-next")', 'focus on Continue');
+  await evaluate(`document.querySelector('.cm-next').click()`);
+  await waitFor('document.querySelector(".cm-title").textContent === "The room at a glance"');
+  await shot('03b-guided-tour', { width: 1280, height: 860, mobile: false });
+  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await waitFor('!document.querySelector(".cm-tip")', 'Esc ends the tour');
+  step('helper: guided tour spotlights the exam room (Continue / Esc)');
+
+  // ---------- setup: visual profile, English ----------
+  await go('/setup.html');
+  await waitFor('document.querySelector("#paper").value !== ""', 'papers loaded');
+  await shot('02-setup-phone', { width: 412, height: 1500 });
+  await evaluate(`
+    document.querySelector('#student').value = 'Roll 101';
+    document.querySelector('input[value=visual]').click();
+    document.querySelector('#paper').value = [...document.querySelector('#paper').options].find(o => o.text.startsWith('Science')).value;
+    document.querySelector('#paper').dispatchEvent(new Event('change'));
+    document.querySelector('#language').value = 'en-IN';
+    document.querySelector('#extra').value = '10';
+    document.querySelector('#setup-form').requestSubmit();`);
+  await waitFor('!document.querySelector("#created").hidden', 'session created');
+  const code1 = await evaluate('document.querySelector("#created-code").textContent');
+  assert.match(code1, /^[A-Z0-9]{6}$/);
+  assert.equal(await evaluate('document.querySelector("input[value=hearing]").disabled'), true);
+  step(`session created (join code ${code1}); phase-2 profiles disabled`);
+  await shot('03-created-phone');
+  await evaluate(`document.querySelector('#start-here').click()`);
+  await waitFor('location.pathname === "/exam.html"', 'exam page');
+  await waitFor('!document.querySelector("#begin-overlay").hidden', 'begin overlay');
+  await shot('04-exam-begin-visual');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor(`window.__said.join(' ').includes('What is photosynthesis')`, 'question read aloud automatically (visual profile)');
+  assert.ok(await evaluate('document.body.classList.contains("f-big-speak") && document.body.classList.contains("f-high-contrast")'));
+  assert.equal(await evaluate('document.querySelector("#opt-contrast")'), null);
+  assert.equal(await evaluate('document.querySelector("#answer").readOnly'), true);
+  // Command mode by default: listening for "Hey" without tapping (not only for hands-free students).
+  await waitFor('document.querySelector("#listen-state").dataset.state === "listening"', 'listening for "Hey" without a tap');
+  assert.equal(await evaluate('document.querySelector("#listen-text").textContent'), 'Listening for "Hey"');
+  step('visual profile: big speak button, high contrast applied automatically, question auto-read');
+
+  // ---------- dictation & voice editing ----------
+  await waitFor(notSpeaking);
+  await evaluate(`document.querySelector('#speak-btn').click()`);
+  await waitFor('document.querySelector("#listen-state").dataset.state === "dictating"', 'dictating');
+  await speak('plants make food using sunlight');
+  assert.equal(await answer(), 'plants make food using sunlight');
+  step('dictation appears in the answer box word for word');
+  await speak('Hey delete last word');
+  assert.equal(await answer(), 'plants make food using');
+  assert.match(await said(), /Deleted the word sunlight/);
+  await speak('and water Hey replace food with energy');
+  assert.equal(await answer(), 'plants make energy using and water');
+  await speak('Hey undo');
+  assert.equal(await answer(), 'plants make food using and water');
+  await speak('Hey new paragraph');
+  await speak('this sentence will be removed');
+  assert.equal(await answer(), 'plants make food using and water\n\nthis sentence will be removed');
+  await speak('Hey delete last sentence');
+  assert.equal(await answer(), 'plants make food using and water\n\n'); // paragraph break kept for re-dictation
+  await speak('roots absorb water');
+  await speak('Hey full stop');
+  assert.equal(await answer(), 'plants make food using and water\n\nroots absorb water.');
+  step('voice edits: delete word, replace, undo, new paragraph, delete sentence, full stop');
+  await evaluate('window.__said.length = 0');
+  await speak('Hey read my answer');
+  assert.match(await said(), /Your answer to question 1: \| plants make food using and water\s+roots absorb water\./);
+  await speak('Hey how much time is left');
+  assert.match(await said(), /minutes/);
+  await speak('Hey sing a song');
+  assert.match(await said(), /did not understand/);
+  assert.equal(await answer(), 'plants make food using and water\n\nroots absorb water.', 'unknown command not written into the answer');
+  step('read-back, time left, unknown commands never enter the answer');
+  await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'answer saved to server');
+  await shot('05-exam-visual-answer');
+
+  await speak('Hey next question');
+  await waitFor('document.querySelector("#q-count").textContent === "Question 2 of 4"', 'question 2');
+  assert.equal(await answer(), '');
+  await speak('solid liquid and gas');
+  await speak('Hey read question one');
+  await waitFor('document.querySelector("#q-count").textContent === "Question 1 of 4"', 'back to question 1');
+  assert.equal(await answer(), 'plants make food using and water\n\nroots absorb water.');
+  await speak('Hey read question nine');
+  assert.match(await said(), /There is no question 9/);
+  step('navigation by voice keeps each answer with its question');
+
+  await speak('Hey help');
+  await waitFor('document.querySelector("#help-btn").textContent.includes("Helper called")', 'help called');
+  step('"Hey, help" calls the helper');
+
+  // Simulated refresh: answers and timer come back from the server.
+  const timerBefore = await evaluate('document.querySelector("#timer").textContent');
+  await evaluate('location.reload()');
+  await sleep(300);
+  await waitFor('document.readyState === "complete" && document.querySelector("#loading-overlay").hidden', 'reloaded');
+  assert.equal(await answer(), 'plants make food using and water\n\nroots absorb water.');
+  const timerAfter = await evaluate('document.querySelector("#timer").textContent');
+  assert.ok(timerAfter <= timerBefore && timerAfter >= '39:00', `timer kept running (${timerBefore} → ${timerAfter})`);
+  step(`refresh recovery: answers kept, timer continued (${timerBefore} → ${timerAfter})`);
+  const examUrl = await evaluate('location.href');
+
+  // ---------- helper dashboard sees the alert ----------
+  await desktop();
+  await go('/dashboard.html');
+  await waitFor('!document.querySelector("#help-banner").hidden', 'help banner on dashboard');
+  assert.match(await evaluate('document.querySelector("#help-banner").textContent'), /Roll 101 needs help/);
+  await shot('06-dashboard-help', { width: 1280, height: 860, mobile: false });
+  await evaluate(`[...document.querySelectorAll('#help-banner button')][0].click()`);
+  await waitFor('document.querySelector("#help-banner").hidden', 'help acknowledged');
+  step('dashboard shows the help alert; helper acknowledges it');
+
+  // ---------- submit by voice ----------
+  await phone();
+  await page('Page.navigate', { url: examUrl });
+  await waitFor('document.readyState === "complete" && !document.querySelector("#begin-overlay").hidden', 'exam again');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor(`document.querySelector("#help-btn").textContent.includes("coming")`, 'student sees helper is coming');
+  await waitFor(notSpeaking);
+  await evaluate(`document.querySelector('#cmd-btn').click()`);
+  await speak('submit'); // command button: no wake word needed
+  await waitFor('document.querySelector("#submit-dialog").open', 'submit confirmation dialog');
+  assert.match(await said(), /answered 2 of 4/);
+  await shot('07-exam-submit-confirm');
+  const qBefore = await evaluate('document.querySelector("#q-count").textContent');
+  await speak('Hey go back'); // the dialog's "Go back" button, by voice
+  await waitFor('!document.querySelector("#submit-dialog").open', 'cancelled with "go back"');
+  assert.equal(await evaluate('document.querySelector("#q-count").textContent'), qBefore, '"go back" closes the dialog, not the question');
+  await evaluate(`document.querySelector('#cmd-btn').click()`);
+  await speak('submit');
+  await waitFor('document.querySelector("#submit-dialog").open');
+  await speak('Hey submit'); // saying "submit" again = "Yes, submit"
+  await waitFor('!document.querySelector("#done-overlay").hidden', 'done screen');
+  step('submit needs confirmation; "Hey, go back" returns; "Hey, submit" again submits');
+  await shot('08-exam-done');
+
+  // ---------- answer sheet ----------
+  await evaluate(`document.querySelector('#sheet-link').click()`);
+  await waitFor('location.pathname === "/sheet.html" && !document.querySelector("#sheet").hidden', 'answer sheet');
+  const sheetText = await evaluate('document.querySelector("#sheet").innerText');
+  assert.match(sheetText, /plants make food using and water\s+roots absorb water\./);
+  assert.match(sheetText, /solid liquid and gas/);
+  assert.match(sheetText, /Roll 101/);
+  assert.match(sheetText, /1 help requests/);
+  await shot('09-sheet', { width: 900, height: 1300, mobile: false });
+  const pdf = await page('Page.printToPDF', { printBackground: true });
+  if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'answer-sheet.pdf'), Buffer.from(pdf.data, 'base64'));
+  assert.ok(pdf.data.length > 10000);
+  step('answer sheet shows exact answers and prints to PDF');
+
+  // ---------- Tamil + dyslexia: English app text, Tamil questions and answers, English commands ----------
+  await phone();
+  await go('/setup.html');
+  await waitFor('document.querySelector("#paper").value !== ""');
+  await evaluate(`
+    document.querySelector('#student').value = 'Roll 202';
+    document.querySelector('input[value=dyslexia]').click();
+    document.querySelector('#language').value = 'ta-IN';
+    document.querySelector('#language').dispatchEvent(new Event('change'));`);
+  // Only Tamil papers are offered once Tamil is chosen.
+  const tamilOptions = await evaluate('[...document.querySelector("#paper").options].map((o) => o.text)');
+  assert.ok(tamilOptions.length >= 1 && tamilOptions.every((t) => t.includes('அறிவியல்')), `only Tamil papers: ${tamilOptions}`);
+  step('setup: choosing Tamil shows only Tamil question papers');
+  await evaluate(`document.querySelector('button[value=practice]').click();`);
+  await waitFor('document.querySelector("#created-title").textContent === "Practice session ready"', 'practice session created');
+  await evaluate(`document.querySelector('#start-here').click()`);
+  await waitFor('location.pathname === "/exam.html" && !document.querySelector("#begin-overlay").hidden');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor(`window.__said.join(' ').includes('Exam started')`, 'English welcome');
+  // App text in English; the question itself is Tamil.
+  assert.equal(await evaluate('document.querySelector("#answer-label").textContent'), 'Your answer');
+  assert.equal(await evaluate('document.querySelector("#q-count").textContent'), 'Question 1 of 4');
+  assert.match(await evaluate('document.querySelector("#q-text").textContent'), /ஒளிச்சேர்க்கை/);
+  assert.equal(await evaluate('document.querySelector("#cmd-btn").textContent'), 'Say a command');
+  assert.match(await evaluate('document.querySelector("[data-action=readQuestion]").textContent'), /Read question/);
+  // Spoken guidance is English too.
+  assert.ok(!(await evaluate(`window.__said.some((x) => /[\u0B80-\u0BFF]/.test(x))`)), 'guidance is not Tamil');
+  step('Tamil exam: app text and guidance in English, question paper in Tamil');
+  assert.ok(await evaluate('document.body.classList.contains("f-dyslexia")'));
+  assert.equal(await evaluate('document.querySelector("#answer").readOnly'), false);
+  assert.ok(!(await said()).includes('ஒளிச்சேர்க்கை என்றால்'), 'dyslexia: question not auto-read');
+  await waitFor(notSpeaking);
+  await evaluate(`document.querySelector('[data-action=readQuestion]').click()`);
+  await waitFor('document.querySelectorAll("#q-text .w").length > 3', 'word spans');
+  await waitFor(`window.__said.join(' ').includes('ஒளிச்சேர்க்கை என்றால்')`, 'Tamil question read on tap');
+  // Writing: the microphone listens in Tamil.
+  await evaluate(`document.querySelector('#speak-btn').click()`);
+  await speakIn('ta-IN', 'தலைநகரம் டெல்லி ஆகும்');
+  assert.equal(await answer(), 'தலைநகரம் டெல்லி ஆகும்');
+  // English command, written by the Tamil recogniser in Tamil script.
+  await speakIn('ta-IN', 'ஹே டிலீட் லாஸ்ட் வேர்ட்');
+  assert.equal(await answer(), 'தலைநகரம் டெல்லி');
+  step('Tamil answer by voice; "Hey, delete last word" understood even when written in Tamil script');
+  // Not understood in Tamil script → the microphone switches to English for the command; nothing is written.
+  await speakIn('ta-IN', 'ஹே ப்ளா ப்ளா');
+  await waitFor(`window.__said.join(' ').includes('Say the command in English')`, 'asked for the command in English');
+  assert.equal(await answer(), 'தலைநகரம் டெல்லி', 'unrecognised command words are not written');
+  await speakIn('en-IN', 'next question');
+  await waitFor('document.querySelector("#q-count").textContent === "Question 2 of 4"', 'next question via English fallback');
+  await waitFor(`window.__said.join(' ').includes('பொருளின் மூன்று நிலைகளை')`, 'Tamil question 2 read');
+  step('"Hey" + command not caught → mic switches to English, command works, answer untouched');
+  // Read-back of a mixed answer: each part in its own voice.
+  await evaluate(`const a = document.querySelector('#answer'); a.value = 'திடம் திரவம் gas'; a.dispatchEvent(new Event('input'))`);
+  await waitFor(`document.querySelector("#save-state").textContent === "Saved"`, 'typed answer saved', 5000);
+  await evaluate('window.__said.length = 0');
+  await evaluate(`document.querySelector('[data-action=readAnswer]').click()`);
+  await waitFor(`window.__said.includes('gas')`, 'English word read separately');
+  assert.ok(await evaluate(`window.__said.some((s) => s.includes('திடம் திரவம்'))`));
+  await shot('10-exam-dyslexia-tamil');
+  step('dyslexia: touch editing saves; mixed Tamil/English answer read back part by part');
+
+  // ---------- Motor: hands-free, Hindi exam, English commands ----------
+  await go('/setup.html');
+  await waitFor('document.querySelector("#paper").value !== ""');
+  await evaluate(`
+    document.querySelector('#student').value = 'Roll 303';
+    document.querySelector('input[value=motor]').click();
+    document.querySelector('#language').value = 'hi-IN';
+    document.querySelector('#language').dispatchEvent(new Event('change'));
+    document.querySelector('#setup-form').requestSubmit();`);
+  await waitFor('!document.querySelector("#created").hidden');
+  await evaluate(`document.querySelector('#start-here').click()`);
+  await waitFor('location.pathname === "/exam.html" && !document.querySelector("#begin-overlay").hidden');
+  // Begin by voice, no tap: the page was opened by the helper's click, so sound is allowed.
+  await waitFor('!document.querySelector("#begin-voice").hidden', '"Hey, begin" offered');
+  await waitFor(`window.__said.join(' ').includes('Say Hey, begin')`, 'begin prompt spoken (English)');
+  await listeningIn('en-IN');
+  await evaluate(`window.__finalIn('en-IN', 'hey begin')`);
+  await waitFor('document.querySelector("#begin-overlay").hidden', 'exam begun by voice');
+  step('"Hey, begin" starts the exam without a tap');
+  await waitFor('document.querySelector("#listen-state").dataset.state === "listening"', 'hands-free listening without tapping');
+  assert.equal(await evaluate('document.querySelector("#listen-text").textContent'), 'Listening for "Hey"');
+  assert.ok(await evaluate('document.body.classList.contains("f-large-buttons") && document.body.classList.contains("f-hands-free")'));
+  // Not writing: the microphone listens in English for commands; other speech is not written.
+  await speakIn('en-IN', 'some words');
+  assert.equal(await answer(), '', 'speech without "start" is not written in hands-free mode');
+  await speakIn('en-IN', 'hey start');
+  await waitFor('document.querySelector("#listen-state").dataset.state === "dictating"');
+  // Writing: the microphone switches to Hindi.
+  await speakIn('hi-IN', 'पौधे सूरज की रोशनी से भोजन बनाते हैं');
+  await speakIn('hi-IN', 'हे स्टॉप'); // "Hey, stop" as the Hindi recogniser writes it
+  assert.equal(await answer(), 'पौधे सूरज की रोशनी से भोजन बनाते हैं');
+  await waitFor('document.querySelector("#listen-state").dataset.state === "listening"', 'still listening for the wake word');
+  await listeningIn('en-IN');
+  await shot('11-exam-motor-contrast');
+  step('motor: hands-free; English commands while idle, Hindi answer while writing, "हे स्टॉप" stops');
+
+  // Instant stop: acted on while the student is still speaking; the final text is not applied twice.
+  await evaluate(`document.querySelector('[data-action=nextQuestion]').click()`);
+  await waitFor('document.querySelector("#q-count").textContent === "Question 2 of 4"');
+  await speakIn('en-IN', 'hey start');
+  await speakIn('hi-IN', 'ठोस द्रव गैस');
+  await evaluate(`window.__interim('और प्लाज़्मा हे स्टॉप')`);
+  await waitFor('document.querySelector("#listen-state").dataset.state !== "dictating"', 'stop acted on from interim text', 1500);
+  assert.equal(await answer(), 'ठोस द्रव गैस', 'interim text is never written');
+  await evaluate(`window.__finalIn('hi-IN', 'और प्लाज़्मा हे स्टॉप')`);
+  await sleep(150);
+  assert.equal(await answer(), 'ठोस द्रव गैस और प्लाज़्मा', 'words before "stop" are kept, command not repeated');
+  step('"Hey, stop" responds instantly (before the pause), no double action');
+
+  // ---------- Device without a Tamil voice ----------
+  await evaluate(`localStorage.setItem('pe_test_no_ta', '1')`);
+  await go('/setup.html');
+  await waitFor('document.querySelector("#paper").value !== ""');
+  await evaluate(`
+    document.querySelector('#student').value = 'Roll 404';
+    document.querySelector('input[value=visual]').click();
+    document.querySelector('#language').value = 'ta-IN';
+    document.querySelector('#language').dispatchEvent(new Event('change'));
+    document.querySelector('#setup-form').requestSubmit();`);
+  await waitFor('!document.querySelector("#created").hidden');
+  await evaluate(`document.querySelector('#start-here').click()`);
+  await waitFor('location.pathname === "/exam.html" && !document.querySelector("#begin-overlay").hidden');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor(`window.__said.join(' ').includes('Exam started')`, 'English guidance when no Tamil voice');
+  await waitFor(`window.__said.join(' ').includes('no voice for reading this language')`, 'student told the Tamil question cannot be read');
+  const banner = await evaluate('document.querySelector("#banner").textContent');
+  assert.match(banner, /no Tamil .*voice/);
+  assert.match(banner, /still works/);
+  assert.match(banner, /Windows|Android|Mac|system settings/);
+  assert.ok(!(await evaluate(`window.__said.some((s) => /[\\u0B80-\\u0BFF]/.test(s))`)), 'never tries to speak Tamil without a Tamil voice');
+  await waitFor(notSpeaking);
+  await evaluate(`document.querySelector('#speak-btn').click()`);
+  await speakIn('ta-IN', 'ஒளிச்சேர்க்கை முக்கியம்');
+  await speakIn('ta-IN', 'ஹே டிலீட் லாஸ்ட் வேர்ட்');
+  assert.equal(await answer(), 'ஒளிச்சேர்க்கை');
+  await evaluate(`localStorage.removeItem('pe_test_no_ta')`);
+  step('no Tamil voice: English guidance + device-specific help; Tamil answers and commands still work');
+
+  // ---------- remove a student with the × button (running exam: ended first, after confirmation) ----------
+  await desktop();
+  await go('/dashboard.html');
+  await waitFor('document.querySelector(\'[aria-label="Remove Roll 404"]\')', 'remove button on card');
+  await shot('13-dashboard-remove', { width: 1280, height: 860, mobile: false });
+  await evaluate(`document.querySelector('[aria-label="Remove Roll 404"]').click()`);
+  await waitFor('document.querySelector("#confirm-dialog").open', 'confirm dialog');
+  assert.match(await evaluate('document.querySelector("#confirm-text").textContent'), /still taking the exam/);
+  await evaluate(`document.querySelector('#confirm-ok').click()`);
+  await waitFor('!document.querySelector(\'[aria-label="Student Roll 404"]\')', 'card removed');
+  assert.ok(await evaluate('!!document.querySelector(\'[aria-label="Student Roll 101"]\')'), 'other students untouched');
+  step('× removes a student (running exam ended first, after confirmation)');
+
+  // ---------- teacher ----------
+  // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
+  // From the start page's Teacher button: login page with demo accounts, guided tour starts there.
+  await go('/login.html?next=%2Fteacher.html%3Ftour%3D1');
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Demo accounts"', 'login tour starts');
+  assert.equal(await evaluate('document.querySelector("#demo-teacher .demo-pass").textContent'), 'demo1234', 'demo password shown');
+  assert.equal(await evaluate('document.querySelector("#demo-pin code").textContent'), '2468', 'helper PIN shown');
+  assert.ok(await evaluate('document.querySelector("#demo-teacher").classList.contains("demo-pick")'), 'teacher row highlighted');
+  assert.equal(await evaluate('location.pathname'), '/login.html', 'login form shown even though already logged in');
+  // The visitor reads the demo box and types the username and password; Continue unlocks only when correct.
+  await evaluate(`document.querySelector('.cm-next').click()`);
+  await waitFor('document.querySelector(".cm-title").textContent === "The teacher account"');
+  await evaluate(`document.querySelector('.cm-next').click()`);
+  await waitFor('document.querySelector(".cm-title").textContent === "Type the username"');
+  await waitFor('document.activeElement.id === "username"', 'cursor in the username field');
+  assert.equal(await evaluate('document.querySelector(".cm-next").disabled'), true, 'Continue waits for the username');
+  assert.equal(await evaluate('document.querySelector("#username").value'), '', 'not filled in for the visitor');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".cm-ring2")).display !== "none"'), true, 'demo username highlighted too');
+  await shot('12a-login-tour', { width: 1280, height: 900, mobile: false });
+  await page('Input.insertText', { text: 'teach' });
+  await sleep(300);
+  assert.equal(await evaluate('document.querySelector(".cm-title").textContent'), 'Type the username', 'half a username is not enough');
+  await page('Input.insertText', { text: 'er' });
+  await waitFor('document.querySelector(".cm-title").textContent === "Type the password"', 'moves on when the username is right');
+  await waitFor('document.activeElement.id === "password"');
+  await page('Input.insertText', { text: 'demo1234' });
+  await waitFor('document.querySelector(".cm-title").textContent === "Log in"', 'moves on when the password is right');
+  // The visitor clicks the spotlighted Log in button.
+  const lb = JSON.parse(await evaluate(`JSON.stringify(document.querySelector('#login-form button[type=submit]').getBoundingClientRect())`));
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await page('Input.dispatchMouseEvent', { type, x: lb.x + lb.width / 2, y: lb.y + lb.height / 2, button: 'left', clickCount: 1 });
+  }
+  await waitFor('location.pathname === "/teacher.html" && document.querySelectorAll("#paper-list li").length >= 3', 'logged in as teacher');
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'tour continues after login');
+  await evaluate(`document.querySelector('.cm-end').click()`);
+  await waitFor('!document.querySelector(".cm-tip")');
+  step('login page: demo username, password and PIN shown; tour starts there and continues after login');
+  await evaluate(`document.querySelector('#new-paper').click()`);
+  await evaluate(`
+    document.querySelector('#title').value = 'Quick quiz';
+    document.querySelector('#questions textarea').value = 'What is 2 + 2?';
+    document.querySelector('#add-q').click();
+    document.querySelectorAll('#questions textarea')[1].value = 'Name a planet.';
+    document.querySelector('#publish').click();`);
+  await waitFor('document.querySelector("#edit-status").textContent.startsWith("Published")', 'paper published');
+  await shot('12-teacher', { width: 1280, height: 1000, mobile: false });
+  step('teacher creates and publishes a paper');
+  await go('/teacher.html?tour=1');
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'teacher tour starts from ?tour=1');
+  assert.equal(await evaluate('location.search'), '', '?tour=1 removed so a reload does not restart it');
+  await evaluate(`document.querySelector('.cm-next').click()`);
+  await waitFor('document.querySelector(".cm-title").textContent === "Your papers"');
+  await evaluate(`document.querySelector('.cm-next').click()`);
+  await waitFor('document.querySelector(".cm-title").textContent === "Language of the questions"');
+  assert.equal(await evaluate('document.querySelector("#edit-view").hidden'), false, 'tour opened the editor');
+  await evaluate(`document.querySelector('.cm-end').click()`);
+  await waitFor('!document.querySelector(".cm-tip") && !document.querySelector("#list-view").hidden', 'End tour closes the empty editor');
+  step('teacher: guided tour from the start page link; End tour leaves the page as it was');
+
+  // Question builder: how many questions, then type → options → marks for each one.
+  await evaluate(`document.querySelector('#new-paper').click()`);
+  await evaluate(`document.querySelector('#open-builder').click()`);
+  await waitFor('document.querySelector("#builder").open', 'builder opened');
+  await evaluate(`document.querySelector('#b-count').value = '2'; document.querySelector('#builder-form').requestSubmit()`);
+  await waitFor('document.querySelector("#builder-progress").textContent === "Question 1 of 2"');
+  await evaluate(`document.querySelector('input[name=b-type][value=mcq]').click();
+    document.querySelector('#b-options').value = '3'; document.querySelector('#b-marks').value = '1';
+    document.querySelector('#builder-form').requestSubmit()`);
+  await waitFor('document.querySelector("#builder-progress").textContent === "Question 2 of 2"');
+  assert.ok(await evaluate(`document.querySelector('input[name=b-type][value=mcq]').checked`), 'previous answer offered again');
+  await evaluate(`document.querySelector('input[name=b-type][value=long]').click(); document.querySelector('#b-marks').value = '5';
+    document.querySelector('#builder-form').requestSubmit()`);
+  await waitFor('!document.querySelector("#builder").open', 'builder closed');
+  const built = await evaluate(`[...document.querySelectorAll('#questions .question-row')].map((li) => [li.querySelector('.q-type').value, li.querySelector('.marks').value, li.querySelectorAll('.opt-text').length])`);
+  assert.deepEqual(built, [['mcq', '1', 3], ['long', '5', 0]]);
+  step('question builder: asks type, number of options and marks for each question');
+
+  // Upload a paper: questions, options and marks are found automatically.
+  const paperFile = path.join(tmp, 'paper.txt');
+  fs.writeFileSync(paperFile, 'SECTION - I\n2x1=2\n1. Which gas do plants take in?\n(a) Oxygen (b) Carbon dioxide (c) Nitrogen (d) Helium\n2. The boiling point of water is\n(a) 50 °C (b) 100 °C (c) 150 °C (d) 200 °C\nSECTION - II\n3. Explain photosynthesis. (5 marks)\n');
+  const { root } = await page('DOM.getDocument');
+  const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' });
+  await page('DOM.setFileInputFiles', { nodeId, files: [paperFile] });
+  await waitFor('document.querySelector("#import-status").textContent.startsWith("Found 3 questions")', 'paper uploaded');
+  const imported = await evaluate(`[...document.querySelectorAll('#questions .question-row')].map((li) => [li.querySelector('textarea').value, li.querySelector('.q-type').value, li.querySelector('.marks').value, [...li.querySelectorAll('.opt-text')].map((x) => x.value).join('|')])`);
+  assert.deepEqual(imported, [
+    ['Which gas do plants take in?', 'mcq', '1', 'Oxygen|Carbon dioxide|Nitrogen|Helium'],
+    ['The boiling point of water is', 'mcq', '1', '50 °C|100 °C|150 °C|200 °C'],
+    ['Explain photosynthesis.', 'long', '5', ''],
+  ]);
+  assert.equal(await evaluate(`document.querySelector('.option-list .opt-label').textContent`), '(a)');
+  await shot('14-teacher-import', { width: 1280, height: 1200, mobile: false });
+  step('upload a paper: questions, MCQ options and marks found automatically');
+
+  const realErrors = errors.filter((e) => !/favicon|fonts\.googleapis|fonts\.gstatic|ERR_INTERNET_DISCONNECTED|net::ERR/.test(e));
+  assert.deepEqual(realErrors, [], 'no JavaScript errors in the browser');
+  step('no JavaScript errors in the browser console');
+  console.log('\nBrowser E2E: all checks passed');
+} catch (e) {
+  console.error('\nBrowser E2E FAILED:', e.message);
+  if (errors.length) console.error('Browser errors:', errors);
+  try {
+    await shot('FAILURE');
+  } catch {
+    /* ignore */
+  }
+  process.exitCode = 1;
+} finally {
+  ws.close();
+  chrome.kill();
+  server.close();
+  db.close();
+  await sleep(300);
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    /* Chrome may still hold files on Windows */
+  }
+}

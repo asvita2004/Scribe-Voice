@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Answer sheet – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main class="container" style="max-width:900px">
+    <div class="row no-print" style="margin-bottom:1rem">
+      <a class="btn btn-ghost" id="back" href="/dashboard.html">← Back</a>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="print">Download PDF / Print</button>
+    </div>
+    <p class="small muted no-print">Choose "Save as PDF" as the printer to download the answer sheet.</p>
+    <div id="error" class="alert alert-error" role="alert" hidden></div>
+    <article id="sheet" class="sheet" hidden aria-labelledby="sheet-title"></article>
+  </main>
+  <script type="module" src="/js/sheet.js"></script>
+</body>
+</html>

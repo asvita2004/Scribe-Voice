@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Question papers – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="/teacher.html">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></svg></span>
+        <span class="brand-name">Scribe Voice<small id="school-name">Question papers</small></span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/dashboard.html" id="nav-room" hidden>Exam room</a>
+        <a href="/teacher.html" aria-current="page">Question papers</a>
+        <button type="button" id="logout">Log out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container" style="max-width:900px">
+    <!-- List view -->
+    <section id="list-view">
+      <div class="page-head">
+        <div>
+          <h1>Question papers</h1>
+          <p>Build a paper, preview how it sounds, then publish it so helpers can use it.</p>
+        </div>
+        <button type="button" class="btn" id="new-paper">+ New paper</button>
+      </div>
+      <div id="list-error" class="alert alert-error" role="alert" hidden></div>
+      <ul id="paper-list" class="paper-list"></ul>
+    </section>
+
+    <!-- Editor view -->
+    <section id="edit-view" hidden aria-labelledby="edit-title">
+      <div class="page-head">
+        <div>
+          <h1 id="edit-title" tabindex="-1">New paper</h1>
+          <p id="edit-status"></p>
+        </div>
+        <button type="button" class="btn btn-ghost" id="back">← All papers</button>
+      </div>
+
+      <form id="paper-form" class="card" novalidate>
+        <div id="form-error" class="alert alert-error" role="alert" tabindex="-1" hidden></div>
+        <div id="locked-note" class="alert alert-info" hidden>This paper has been used in an exam, so it is locked to protect students' answers. Use "Duplicate" to make an editable copy.</div>
+        <div class="grid grid-2">
+          <div class="field">
+            <label for="title">Title</label>
+            <input id="title" type="text" maxlength="150" required>
+          </div>
+          <div class="field">
+            <label for="subject">Subject</label>
+            <input id="subject" type="text" maxlength="80">
+          </div>
+          <div class="field">
+            <label for="language">Language of the questions</label>
+            <select id="language"></select>
+          </div>
+          <div class="field">
+            <label for="duration">Duration (minutes)</label>
+            <input id="duration" type="number" min="1" max="600" value="30" inputmode="numeric">
+          </div>
+        </div>
+        <div class="field">
+          <label for="instructions">Instructions (optional)</label>
+          <textarea id="instructions" rows="2" maxlength="2000"></textarea>
+        </div>
+
+        <section class="import-box" aria-labelledby="add-title">
+          <h2 id="add-title">Add questions</h2>
+          <div class="row">
+            <button type="button" class="btn btn-secondary" id="import-btn">📄 Upload paper</button>
+            <input id="import-file" type="file" accept=".docx,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.txt" hidden>
+            <button type="button" class="btn btn-secondary" id="open-builder">🧱 Question builder</button>
+          </div>
+          <p class="small muted">Upload a Word file, PDF or a photo of the paper: questions, options and marks are picked out
+            automatically – check each one before saving. Or use the question builder to set up the questions step by step.</p>
+          <div class="field field-inline">
+            <label for="import-keep">If the paper has two languages, keep</label>
+            <select id="import-keep">
+              <option value="auto">the paper's language (above)</option>
+              <option value="en">English</option>
+              <option value="both">both languages</option>
+            </select>
+          </div>
+          <div id="import-status" class="alert alert-info" role="status" hidden></div>
+        </section>
+
+        <h2>Questions</h2>
+        <p class="small muted" id="dictate-note">Tip: use 🎤 to dictate a question in the paper's language (Chrome).</p>
+        <ol id="questions" class="stack" style="list-style:none;padding:0;margin:0 0 1rem"></ol>
+        <button type="button" class="btn btn-secondary" id="add-q">+ Add question</button>
+
+        <div class="row" style="margin-top:1.5rem">
+          <button type="submit" class="btn" id="save">Save draft</button>
+          <button type="button" class="btn btn-accent" id="publish">Save and publish</button>
+          <button type="button" class="btn btn-secondary" id="unpublish" hidden>Unpublish</button>
+          <button type="button" class="btn btn-secondary" id="preview">🔊 Preview aloud</button>
+          <button type="button" class="btn btn-ghost" id="duplicate" hidden>Duplicate</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" id="delete" hidden>Delete</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="builder" class="dialog" aria-labelledby="builder-title">
+    <form id="builder-form" novalidate>
+      <h2 id="builder-title">Question builder</h2>
+      <p id="builder-progress" class="small muted" aria-live="polite"></p>
+      <div id="builder-count-step" class="field">
+        <label for="b-count">How many questions?</label>
+        <input id="b-count" type="number" min="1" max="100" value="5" inputmode="numeric">
+      </div>
+      <div id="builder-q-step" hidden>
+        <fieldset class="field">
+          <legend>What type of question is it?</legend>
+          <label class="radio"><input type="radio" name="b-type" value="mcq"> Multiple choice (MCQ)</label>
+          <label class="radio"><input type="radio" name="b-type" value="short" checked> Short answer</label>
+          <label class="radio"><input type="radio" name="b-type" value="long"> Long answer</label>
+        </fieldset>
+        <div class="field" id="b-options-field" hidden>
+          <label for="b-options">How many options?</label>
+          <input id="b-options" type="number" min="2" max="8" value="4" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label for="b-marks">Marks</label>
+          <input id="b-marks" type="number" min="0" max="1000" inputmode="numeric">
+        </div>
+      </div>
+      <div id="builder-error" class="alert alert-error" role="alert" hidden></div>
+      <div class="row">
+        <button type="button" class="btn btn-ghost" id="b-back">← Back</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="b-cancel">Cancel</button>
+        <button type="submit" class="btn" id="b-next">Next →</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/js/teacher.js"></script>
+  <script type="module" src="/js/pagetours.js"></script>
+</body>
+</html>

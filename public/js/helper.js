@@ -1,0 +1,292 @@
+// Helper dashboard: live view of every student in the room, help alerts, pause / resume / end.
+import { api, requireLogin, logout } from './api.js';
+import { $, el, toast, statusChip, profileLabel, languageLabel, formatTime, END_REASONS, unlockAudio, beep, vibrate } from './ui.js';
+import { formatClock } from './timer.js';
+
+const POLL_MS = 3000;
+const user = await requireLogin(['helper']);
+$('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
+if (user.role === 'admin') $('#nav-papers').hidden = false;
+$('#logout').addEventListener('click', logout);
+
+let sessions = [];
+let serverOffset = 0;
+let soundOn = false;
+const alerted = new Set(); // help requests we already beeped for
+
+// ---------- Sound alerts (browsers need one tap before playing sound) ----------
+$('#sound-toggle').addEventListener('click', (e) => {
+  soundOn = !soundOn;
+  if (soundOn) {
+    unlockAudio();
+    beep({ times: 1 });
+  }
+  e.currentTarget.setAttribute('aria-pressed', String(soundOn));
+  e.currentTarget.textContent = soundOn ? 'Sound alerts on' : 'Turn on sound alerts';
+});
+
+$('#scope').addEventListener('change', refresh);
+
+// ---------- Dialogs ----------
+for (const d of document.querySelectorAll('dialog')) {
+  d.addEventListener('click', (e) => {
+    if (e.target.matches('[data-close]')) d.close();
+  });
+}
+
+function confirmAction(title, text, okLabel = 'Confirm') {
+  const d = $('#confirm-dialog');
+  $('#confirm-title').textContent = title;
+  $('#confirm-text').textContent = text;
+  $('#confirm-ok').textContent = okLabel;
+  d.showModal();
+  return new Promise((resolve) => {
+    const ok = () => {
+      cleanup();
+      d.close();
+      resolve(true);
+    };
+    const cancel = () => {
+      cleanup();
+      resolve(false);
+    };
+    const cleanup = () => {
+      $('#confirm-ok').removeEventListener('click', ok);
+      d.removeEventListener('close', cancel);
+    };
+    $('#confirm-ok').addEventListener('click', ok);
+    d.addEventListener('close', cancel, { once: true });
+  });
+}
+
+// ---------- Actions ----------
+async function act(s, action) {
+  const labels = {
+    start: null,
+    pause: ['Pause this exam?', `The timer for ${s.studentIdentifier} will stop until you resume.`, 'Pause'],
+    resume: null,
+    end: ['End this exam?', `${s.studentIdentifier}'s exam will be closed and their answers locked. This cannot be undone.`, 'End exam'],
+  };
+  if (labels[action] && !(await confirmAction(...labels[action]))) return;
+  try {
+    await api('POST', `/api/helper/sessions/${s.id}/${action}`, {});
+    toast(`${s.studentIdentifier}: ${action === 'start' ? 'exam started' : action === 'end' ? 'exam ended' : action + 'd'}.`);
+    refresh();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
+async function openOnThisDevice(s, startFirst) {
+  try {
+    if (startFirst && s.status === 'ready') await api('POST', `/api/helper/sessions/${s.id}/start`, {});
+    const { url } = await api('POST', `/api/helper/sessions/${s.id}/open`, {});
+    location.assign(url);
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
+async function removeSession(s) {
+  const running = ['active', 'paused'].includes(s.status);
+  const ok = await confirmAction(
+    `Remove ${s.studentIdentifier}?`,
+    running
+      ? `${s.studentIdentifier} is still taking the exam. Removing will END the exam now and lock their answers, then remove them from the exam room.`
+      : `${s.studentIdentifier} will be removed from the exam room. The exam record and answer sheet are kept for the school's records.`,
+    running ? 'End exam and remove' : 'Remove',
+  );
+  if (!ok) return;
+  try {
+    if (running) await api('POST', `/api/helper/sessions/${s.id}/end`, {});
+    await api('DELETE', `/api/helper/sessions/${s.id}`);
+    toast(`${s.studentIdentifier} removed.`);
+    refresh();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
+async function acknowledge(s) {
+  try {
+    await api('POST', `/api/helper/sessions/${s.id}/help/ack`, {});
+    toast(`Told ${s.studentIdentifier} you are coming.`);
+    refresh();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
+async function showLog(s) {
+  try {
+    const { log } = await api('GET', `/api/helper/sessions/${s.id}/log`);
+    $('#log-title').textContent = `Integrity log – ${s.studentIdentifier}`;
+    const list = $('#log-list');
+    list.replaceChildren(
+      ...log.map((e) =>
+        el('li', {}, el('time', { datetime: new Date(e.at).toISOString() }, formatTime(e.at)), el('span', {}, describe(e))),
+      ),
+    );
+    $('#log-dialog').showModal();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
+const EVENT_TEXT = {
+  session_created: 'Session created',
+  exam_started: 'Exam started',
+  question_accessed: (d) => `Opened question ${d?.question}`,
+  answer_saved: (d) => `Answer saved – question ${d?.question} (${d?.action?.replace(/_/g, ' ')})`,
+  answer_edited: (d) => `Answer edited – question ${d?.question} (${d?.action?.replace(/_/g, ' ')})`,
+  language_switched: (d) => `Language changed ${languageLabel(d?.from)} → ${languageLabel(d?.to)}`,
+  help_requested: 'Student asked for help',
+  help_acknowledged: 'Helper acknowledged help request',
+  exam_paused: 'Exam paused',
+  exam_resumed: 'Exam resumed',
+  exam_submitted: (d) => (d?.reason === 'time_up' ? 'Submitted automatically (time up)' : 'Submitted by student'),
+  exam_ended: 'Exam ended by helper',
+  time_expired: 'Time expired',
+  opened_on_device: (d) => (d?.via === 'join_code' ? 'Opened on student device (join code)' : 'Opened on helper device'),
+  helper_pin_failed: (d) => `Wrong helper PIN entered (${d?.action})`,
+  session_removed: 'Removed from the exam room',
+};
+function describe(e) {
+  const t = EVENT_TEXT[e.event];
+  const text = typeof t === 'function' ? t(e.detail) : t || e.event;
+  return e.actor.startsWith('helper') ? `${text} · by helper` : text;
+}
+
+// ---------- Rendering ----------
+function remainingNow(s) {
+  if (s.status !== 'active') return s.timing.remaining;
+  const drift = Math.floor((Date.now() + serverOffset - s._fetchedAt) / 1000);
+  return Math.max(0, s.timing.remaining - drift);
+}
+
+function card(s) {
+  const help = Boolean(s.helpPendingSince);
+  const running = ['ready', 'active', 'paused'].includes(s.status);
+  const actions = [];
+  if (help) actions.push(el('button', { class: 'btn btn-danger btn-sm', onclick: () => acknowledge(s) }, "I'm coming"));
+  if (s.status === 'ready') {
+    actions.push(el('button', { class: 'btn btn-sm', onclick: () => openOnThisDevice(s, true) }, 'Start on this device'));
+    actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: () => act(s, 'start') }, 'Start (student device)'));
+  }
+  if (s.status === 'active') actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: () => act(s, 'pause') }, 'Pause'));
+  if (s.status === 'paused') actions.push(el('button', { class: 'btn btn-sm', onclick: () => act(s, 'resume') }, 'Resume'));
+  if (s.status === 'active' || s.status === 'paused') {
+    actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: () => openOnThisDevice(s, false) }, 'Open on this device'));
+  }
+  if (running) actions.push(el('button', { class: 'btn btn-ghost btn-sm', onclick: () => act(s, 'end') }, 'End exam'));
+  if (!running) actions.push(el('a', { class: 'btn btn-sm', href: `/sheet.html?session=${s.id}` }, 'Answer sheet'));
+  actions.push(el('button', { class: 'btn btn-ghost btn-sm', onclick: () => showLog(s) }, 'Log'));
+
+  const rem = remainingNow(s);
+  return el(
+    'article',
+    { class: `card session-card${help ? ' needs-help' : ''}`, 'aria-label': `Student ${s.studentIdentifier}` },
+    el(
+      'header',
+      {},
+      el('div', {}, el('h3', {}, s.studentIdentifier), el('div', { class: 'small muted' }, s.examTitle)),
+      el(
+        'div',
+        { class: 'session-head-right' },
+        el('div', { class: 'session-meta', style: 'justify-content:flex-end' }, help ? el('span', { class: 'chip chip-help' }, 'Needs help') : null, statusChip(s.status)),
+        el('button', { type: 'button', class: 'remove-btn', 'aria-label': `Remove ${s.studentIdentifier}`, title: 'Remove student', onclick: () => removeSession(s) }, '×'),
+      ),
+    ),
+    el(
+      'div',
+      { class: 'session-meta' },
+      ...s.profiles.map((p) => el('span', { class: 'chip' }, profileLabel(p))),
+      el('span', { class: 'chip' }, languageLabel(s.language)),
+      s.mode === 'practice' ? el('span', { class: 'chip' }, 'Practice') : null,
+    ),
+    el(
+      'div',
+      { class: 'session-stats' },
+      el('div', { class: 'stat' }, el('b', { 'data-timer': s.id }, formatClock(rem)), el('span', {}, 'time left')),
+      el('div', { class: 'stat' }, el('b', {}, `${s.answeredCount}/${s.questionCount}`), el('span', {}, 'answered')),
+      el('div', { class: 'stat' }, el('b', { class: 'join-code', style: 'font-size:1.05rem' }, running ? s.joinCode : '—'), el('span', {}, 'join code')),
+    ),
+    s.endReason ? el('p', { class: 'small muted', style: 'margin:0' }, END_REASONS[s.endReason] || s.endReason) : null,
+    el('div', { class: 'row' }, ...actions),
+  );
+}
+
+function render() {
+  const box = $('#sessions');
+  if (!sessions.length) {
+    box.replaceChildren(
+      el('div', { class: 'empty', style: 'grid-column:1/-1' }, el('p', {}, 'No students yet.'), el('a', { class: 'btn', href: '/setup.html' }, 'Set up the first student')),
+    );
+  } else {
+    // Keep keyboard focus stable across refreshes.
+    const focusedLabel = document.activeElement?.closest?.('.session-card')?.getAttribute('aria-label');
+    const focusedText = document.activeElement?.textContent;
+    box.replaceChildren(...sessions.map(card));
+    if (focusedLabel) {
+      const c = [...box.querySelectorAll('.session-card')].find((x) => x.getAttribute('aria-label') === focusedLabel);
+      [...(c?.querySelectorAll('button, a') || [])].find((b) => b.textContent === focusedText)?.focus();
+    }
+  }
+  const running = sessions.filter((s) => ['active', 'paused'].includes(s.status)).length;
+  const waiting = sessions.filter((s) => s.status === 'ready').length;
+  const done = sessions.filter((s) => ['submitted', 'ended'].includes(s.status)).length;
+  $('#summary').textContent = `${running} in progress · ${waiting} waiting · ${done} finished`;
+
+  const needHelp = sessions.filter((s) => s.helpPendingSince);
+  const banner = $('#help-banner');
+  if (needHelp.length) {
+    banner.replaceChildren(
+      ...needHelp.map((s) =>
+        el(
+          'div',
+          { class: 'row' },
+          el('strong', {}, `🔔 ${s.studentIdentifier} needs help (since ${formatTime(s.helpPendingSince)})`),
+          el('button', { class: 'btn btn-sm', onclick: () => acknowledge(s) }, "I'm coming"),
+        ),
+      ),
+    );
+    banner.hidden = false;
+  } else banner.hidden = true;
+
+  for (const s of needHelp) {
+    const key = `${s.id}:${s.helpPendingSince}`;
+    if (!alerted.has(key)) {
+      alerted.add(key);
+      if (soundOn) beep({ times: 3 });
+      vibrate();
+      document.title = '🔔 Help needed – Scribe Voice';
+    }
+  }
+  if (!needHelp.length) document.title = 'Exam room – Scribe Voice';
+}
+
+async function refresh() {
+  try {
+    const data = await api('GET', `/api/helper/sessions?scope=${$('#scope').value}`);
+    serverOffset = data.serverNow - Date.now();
+    const now = Date.now() + serverOffset;
+    sessions = data.sessions.map((s) => ({ ...s, _fetchedAt: now }));
+    $('#load-error').hidden = true;
+    render();
+  } catch (e) {
+    if (e.status === 401) return location.replace('/login.html?next=/dashboard.html');
+    $('#load-error').textContent = `Could not refresh: ${e.message}`;
+    $('#load-error').hidden = false;
+  }
+}
+
+// Tick the visible timers every second without re-rendering the cards.
+setInterval(() => {
+  for (const s of sessions) {
+    const node = document.querySelector(`[data-timer="${s.id}"]`);
+    if (node) node.textContent = formatClock(remainingNow(s));
+  }
+}, 1000);
+
+refresh();
+setInterval(refresh, POLL_MS);

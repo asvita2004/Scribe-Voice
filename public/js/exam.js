@@ -1,0 +1,1187 @@
+// Student exam screen – main controller.
+// Wires together: server state (api.js), voice input/output (speech.js), command parsing (commands.js),
+// answer editing (editor.js), the timer (timer.js) and the profile presets (profiles.js).
+// Every on-screen button calls the same action as its voice command, so voice and touch never drift apart.
+import { api, ApiError } from './api.js';
+import { $, $$, el, unlockAudio, beep, vibrate, MIC_SVG } from './ui.js';
+import { Recognizer, Speaker, recognitionSupported, synthesisSupported, RECOGNITION_ERRORS, configureCloudVoice } from './speech.js';
+import { CommandParser, loadPack, format } from './commands.js';
+import * as edit from './editor.js';
+import { AnswerBuffer } from './editor.js';
+import { ExamTimer, formatClock } from './timer.js';
+import { languageInfo, languageLabel, optionLabel } from './languages.js';
+
+const token = new URLSearchParams(location.search).get('t');
+const POLL_MS = 4000;
+
+const S = {
+  data: null,
+  questions: [],
+  index: 0,
+  status: 'ready',
+  features: {},
+  lang: 'en-IN', // the student's language: answers, on-screen text, spoken guidance (commands: English)
+  examLang: 'en-IN', // language the questions are written in (setup only allows papers in the student's language)
+  pack: null,
+  enPack: null,
+  parser: null,
+  buffers: new Map(),
+  dictating: false,
+  awaitingConfirm: false,
+  expectCommand: false,
+  expectTimer: null,
+  begun: false,
+  started: false, // welcome flow done
+  lastSpoken: null,
+  helpState: 'none',
+  sayGen: 0,
+  speaking: false,
+  lastNotWriting: 0,
+};
+
+/**
+ * Command mode by default: once the exam starts the microphone listens for "Hey" + a command for EVERY
+ * condition, so "Hey, start" or "Hey, next question" works without tapping. (Hands-free students – motor
+ * disability – always had this; set to false to make other students tap to switch the microphone on.)
+ */
+const COMMAND_MODE_BY_DEFAULT = true;
+const listensForCommands = () => COMMAND_MODE_BY_DEFAULT || S.features.handsFree;
+
+const speaker = new Speaker();
+speaker.rate = Number(localStorage.getItem('pe_rate')) || 1;
+let rec;
+let timer;
+
+// ---------------------------------------------------------------- startup
+
+async function init() {
+  $('#speak-icon').innerHTML = MIC_SVG;
+  if (!token) return fatal('This page needs an exam link. Ask your helper for the exam code.');
+  let data;
+  try {
+    data = await api('GET', '/api/student/state', undefined, { token });
+  } catch (e) {
+    return fatal(e.message);
+  }
+  S.data = data;
+  S.natural = Boolean(data.naturalCommands); // "Hey" + a command in the student's own words
+  // Cloud speech (Sarvam) when the server has it: same voice and recognition on every device and browser.
+  configureCloudVoice({ token, enabled: data.cloudVoice?.enabled, languages: data.cloudVoice?.languages });
+  S.questions = data.questions;
+  S.status = data.session.status;
+  S.features = data.session.profile.features;
+  S.lang = data.session.language;
+  S.examLang = data.exam.language;
+  S.index = Math.min(data.session.currentQuestion || 0, S.questions.length - 1);
+  S.helpState = data.help.state;
+  for (const q of S.questions) S.buffers.set(q.id, new AnswerBuffer(data.answers[q.id] || ''));
+
+  applyProfile();
+  await loadLanguage(S.lang);
+
+  rec = new Recognizer({
+    lang: recognitionLang(),
+    onFinal: handleSpeech,
+    onInterim: handleInterim,
+    onState: updateListenState,
+    onError: handleRecognitionError,
+  });
+
+  timer = new ExamTimer({ onTick: renderTimer, onWarning: timeWarning, onExpire: () => pollStatus() });
+  timer.sync(data.timing, S.status);
+
+  bindUi();
+  renderQuestion();
+  renderHelp();
+  $('#loading-overlay').hidden = true;
+
+  if (S.status === 'submitted' || S.status === 'ended') return showDone(S.status, data.session.endReason, false);
+
+  $('#begin-student').textContent = `${data.exam.title} · ${data.session.studentIdentifier}`;
+  $('#begin-overlay').hidden = false;
+  $('#begin-btn').focus();
+  offerVoiceBegin();
+
+  if (!recognitionSupported) showBanner(RECOGNITION_ERRORS.unsupported, 'error');
+  else if (!window.isSecureContext) showBanner(RECOGNITION_ERRORS.insecure, 'error');
+  if (!synthesisSupported) showBanner('This browser cannot read text aloud. Please use Google Chrome.', 'error');
+
+  setInterval(pollStatus, POLL_MS);
+}
+
+function fatal(text) {
+  $('#loading-overlay').hidden = true;
+  $('#fatal-text').textContent = text;
+  $('#fatal-overlay').hidden = false;
+}
+
+function applyProfile() {
+  const f = S.features;
+  const b = document.body.classList;
+  b.toggle('f-big-speak', f.bigSpeakButton);
+  b.toggle('f-large-text', f.largeText);
+  b.toggle('f-large-buttons', f.largeButtons);
+  b.toggle('f-dyslexia', f.dyslexiaFont);
+  b.toggle('f-high-contrast', f.highContrast);
+  b.toggle('f-hands-free', f.handsFree);
+  const answer = $('#answer');
+  answer.readOnly = !f.touchEditing;
+  answer.setAttribute(
+    'aria-description',
+    f.touchEditing ? 'You can type here or speak.' : 'Your spoken answer appears here. Use voice commands to edit it.',
+  );
+  if (f.handsFree) $('#speak-label').textContent = 'Start writing';
+}
+
+/** Load the student's language pack (fixed for the whole exam) and translate the page text. */
+async function loadLanguage(code) {
+  S.lang = code;
+  [S.pack, S.enPack] = await Promise.all([loadPack(code), loadPack('en-IN')]);
+  // English commands, plus the same English words as written in the student's script.
+  S.parser = new CommandParser([S.pack, S.enPack]);
+  document.documentElement.lang = 'en'; // app text is English; question and answer carry their own lang
+  $('#answer').lang = code;
+  localizePage();
+  renderCommandHelp();
+}
+
+/**
+ * Which language the microphone listens in:
+ *  • while the student is writing → their own language (the answer);
+ *  • otherwise → English, because then only English commands are expected ("Hey, start").
+ */
+function recognitionLang() {
+  return S.dictating && !S.expectCommand ? S.lang : 'en-IN';
+}
+function syncRecognitionLang() {
+  rec?.setLang(recognitionLang());
+}
+
+/** On-screen app text is always English. (The question paper and the answer stay in the student's language.) */
+const t = (key, vars) => format(S.enPack.ui[key] ?? key, vars);
+
+function localizePage() {
+  const set = (sel, key) => {
+    const node = $(sel);
+    if (node) node.textContent = t(key);
+  };
+  set('#answer-label', 'yourAnswer');
+  set('#begin-note', 'tapNote');
+  set('#wait-title', 'waitTitle');
+  set('#wait-text', 'waitText');
+  set('#pause-title', 'pauseTitle');
+  set('#pause-text', 'pauseText');
+  set('#group-questions', 'groupQuestions');
+  set('#group-edit', 'groupEdit');
+  set('#group-finish', 'groupFinish');
+  set('#commands-title', 'commandsTitle');
+  set('#commands-help', 'commandsHelp');
+  set('#submit-title', 'submitTitle');
+  set('#submit-note', 'submitNote');
+}
+
+/**
+ * Spoken app messages (guidance, confirmations) are in English, like the on-screen text.
+ * Questions and the student's answer are still read in the student's language.
+ * Set APP_TEXT_IN_STUDENT_LANGUAGE to true to speak guidance in the student's language again.
+ */
+const APP_TEXT_IN_STUDENT_LANGUAGE = false;
+const nativeVoice = () => APP_TEXT_IN_STUDENT_LANGUAGE && S.pack.code !== 'en' && speaker.hasVoice(S.lang) !== false;
+const uiLang = () => (nativeVoice() ? S.lang : 'en-IN');
+const msg = (key, vars) => format((nativeVoice() ? S.pack.messages[key] : null) ?? S.enPack.messages[key] ?? key, vars);
+const question = () => S.questions[S.index];
+const buffer = () => S.buffers.get(question().id);
+
+// ---------------------------------------------------------------- speaking
+
+/**
+ * Speak a message. Recognition is paused while speaking so the app never writes down its own voice.
+ * Shows the text on screen too (useful for low vision / dyslexia, and when no voice is installed).
+ */
+async function say(text, { lang = uiLang(), highlight = false, remember = true } = {}) {
+  if (!text) return;
+  $('#assistant-says').textContent = text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  if (remember) S.lastSpoken = { text, lang };
+  const gen = ++S.sayGen;
+  S.speaking = true;
+  rec?.suspend();
+  updateListenState();
+  // Each part is read in its own language's voice: a Tamil sentence with "Hey, start" in it, or an
+  // answer with English terms, is read correctly instead of one voice garbling the other script.
+  const res = await speaker.speakMixed(text, {
+    prefer: [S.lang, S.examLang],
+    fallback: lang,
+    onBoundary: highlight ? (i) => highlightWord(i) : undefined,
+  });
+  if (highlight) highlightWord(-1);
+  if (gen !== S.sayGen) return res; // a newer message took over
+  S.speaking = false;
+  for (const missing of res.missing || []) noVoice(missing);
+  rec?.resume();
+  updateListenState();
+  return res;
+}
+
+/** How to install a text-to-speech voice on the device the exam is running on. */
+function voiceInstallHelp(lang) {
+  const name = languageInfo(lang)?.name || lang;
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) return `On Android: Settings → Accessibility → Text-to-speech → Google → Install voice data → ${name}, then reload.`;
+  if (/Windows/i.test(ua)) {
+    if (!/Edg\//.test(ua)) {
+      return `Quickest fix: open this page in Microsoft Edge – it has ${name} voices built in (needs internet). ` +
+        'Chrome on Windows has no voices for most Indian languages.';
+    }
+    return `Edge's online ${name} voice did not load – check the internet connection and reload. Or: Settings → Time & language → Language & region → Add a language → ${name} (tick "Text-to-speech"), then restart the browser. ` +
+      'An Android phone (Google voices) also works well.';
+  }
+  if (/Mac/i.test(ua)) return `On Mac: System Settings → Accessibility → Spoken Content → System voice → Manage voices → ${name}.`;
+  return `Install a ${name} text-to-speech voice in the system settings, then restart the browser.`;
+}
+
+const warnedVoices = new Set(); // banner shown for the helper
+const toldStudent = new Set(); // spoken notice given to the student
+function noVoice(lang) {
+  if (!warnedVoices.has(lang)) {
+    warnedVoices.add(lang);
+    showBanner(noVoiceText(lang), 'warn');
+  }
+  // Tell a blind student, in a language this device *can* speak, the first time exam content can't be read.
+  if (!toldStudent.has(lang) && lang !== 'en-IN' && speaker.hasVoice('en-IN')) {
+    toldStudent.add(lang);
+    say(S.enPack.messages.noVoice, { lang: 'en-IN', remember: false });
+  }
+}
+
+/** Check voices up front, so the helper sees the problem before the student starts. */
+function checkVoices() {
+  for (const lang of new Set([S.lang, S.examLang])) {
+    if (speaker.hasVoice(lang) === false) {
+      warnedVoices.add(lang);
+      showBanner(noVoiceText(lang), 'warn');
+    }
+  }
+}
+
+function noVoiceText(lang) {
+  const label = languageLabel(lang);
+  return (
+    `This device has no ${label} voice, so ${label} text is shown on screen but not read aloud. ` +
+    `Speaking answers in ${label} still works${lang === S.lang ? '; spoken guidance is in English for now' : ''}. ` +
+    `Helper: ${voiceInstallHelp(lang)}`
+  );
+}
+
+function stopSpeaking() {
+  S.sayGen++;
+  speaker.cancel();
+  S.speaking = false;
+  highlightWord(-1);
+  rec?.resume();
+  updateListenState();
+}
+
+async function readQuestion() {
+  const q = question();
+  await say(`${msg('questionHeader', { n: q.number, total: S.questions.length })}${q.marks != null ? ' ' + msg('marks', { marks: q.marks }) : ''}`);
+  await say(q.text, { lang: S.examLang, highlight: S.features.wordHighlight });
+  if (q.type === 'mcq' && q.options?.length) {
+    // Each option with its label, as printed: "(அ) y = x".
+    for (const [i, o] of q.options.entries()) {
+      const r = await say(`(${optionLabel(S.examLang, i)}) ${o}`, { lang: S.examLang, remember: false });
+      if (r && !r.ok && r.reason === 'cancelled') break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- rendering
+
+function renderQuestion() {
+  const q = question();
+  $('#q-count').textContent = t('question', { n: q.number, total: S.questions.length });
+  $('#q-label').textContent = t('questionShort', { n: q.number });
+  $('#q-marks').textContent = q.marks != null ? t('marks', { marks: q.marks }) : '';
+  const qt = $('#q-text');
+  qt.lang = S.examLang;
+  if (S.features.wordHighlight) {
+    // Wrap each word so it can be highlighted while it is read aloud.
+    const parts = [];
+    const re = /\S+|\s+/gu;
+    let m;
+    while ((m = re.exec(q.text))) {
+      parts.push(/\s/.test(m[0][0]) ? m[0] : el('span', { class: 'w', dataset: { s: m.index, e: m.index + m[0].length } }, m[0]));
+    }
+    qt.replaceChildren(...parts);
+  } else qt.textContent = q.text;
+  const opts = $('#q-options');
+  const options = q.type === 'mcq' && Array.isArray(q.options) ? q.options : [];
+  opts.hidden = !options.length;
+  opts.lang = S.examLang;
+  opts.replaceChildren(...options.map((o, i) => el('li', {}, el('span', { class: 'opt-label' }, `(${optionLabel(S.examLang, i)})`), o)));
+  $('#answer').value = buffer().text;
+  $('#interim').textContent = '';
+  $$('[data-action=prevQuestion]').forEach((b) => (b.disabled = S.index === 0));
+  $$('[data-action=nextQuestion]').forEach((b) => (b.disabled = S.index === S.questions.length - 1));
+  if (S.features.autoScroll) window.scrollTo({ top: 0 });
+}
+
+function highlightWord(charIndex) {
+  for (const w of $$('#q-text .w.on')) w.classList.remove('on');
+  if (charIndex < 0) return;
+  const w = $$('#q-text .w').find((x) => charIndex >= Number(x.dataset.s) && charIndex < Number(x.dataset.e));
+  w?.classList.add('on');
+}
+
+function renderTimer(rem) {
+  const t = $('#timer');
+  t.textContent = formatClock(rem);
+  t.classList.toggle('low', rem <= 300 && rem > 60);
+  t.classList.toggle('critical', rem <= 60);
+  t.setAttribute('aria-label', `Time left ${formatClock(rem)}`);
+}
+
+function updateListenState() {
+  const box = $('#listen-state');
+  const txt = $('#listen-text');
+  let state = 'idle';
+  let label = t('micOff');
+  const recState = rec?.state || 'idle';
+  if (S.speaking) {
+    state = 'speaking';
+    label = t('speaking');
+  } else if (recState === 'error') {
+    state = 'error';
+    label = t('micProblem');
+  } else if (rec?.wanted) {
+    if (S.expectCommand) {
+      state = 'listening';
+      label = t('sayCommand');
+    } else if (S.dictating) {
+      state = 'dictating';
+      label = t('writing');
+    } else {
+      state = 'listening';
+      label = t('listening');
+    }
+  }
+  box.dataset.state = state;
+  txt.textContent = label;
+  const btn = $('#speak-btn');
+  btn.setAttribute('aria-pressed', String(S.dictating));
+  $('#speak-label').textContent = S.dictating
+    ? 'Writing… tap to stop'
+    : S.features.handsFree
+      ? 'Start writing'
+      : 'Tap to speak your answer';
+}
+
+function showBanner(text, kind = 'info') {
+  const b = $('#banner');
+  b.className = `alert alert-${kind} exam-banner`;
+  b.textContent = text;
+  b.hidden = !text;
+}
+
+function renderCommandHelp() {
+  // Commands are English in every language, so the on-screen list is always the English one.
+  const m = S.enPack.messages.commandsList;
+  const items = m.split(/[.।]\s*/u).slice(1).filter(Boolean);
+  $('#command-help').replaceChildren(...items.map((t) => el('li', {}, t)));
+}
+
+// ---------------------------------------------------------------- answers & saving
+
+const saveQueue = new Map(); // questionId -> { text, action }
+const saving = new Set();
+let saveFailures = 0;
+let manualTimer = null;
+
+function commit(newText, action, { chunkStart = null } = {}) {
+  const buf = buffer();
+  if (!buf.apply(newText, { chunkStart })) return false;
+  $('#answer').value = buf.text;
+  if (S.features.autoScroll) {
+    const a = $('#answer');
+    a.scrollTop = a.scrollHeight;
+    a.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  queueSave(question().id, buf.text, action);
+  return true;
+}
+
+function queueSave(qid, text, action) {
+  saveQueue.set(qid, { text, action });
+  setSaveState(t('saving'));
+  flushSave(qid);
+}
+
+async function flushSave(qid) {
+  if (saving.has(qid) || !saveQueue.has(qid)) return;
+  const item = saveQueue.get(qid);
+  saveQueue.delete(qid);
+  saving.add(qid);
+  try {
+    await api('PUT', `/api/student/answers/${qid}`, item, { token });
+    saveFailures = 0;
+    if (!saveQueue.size) setSaveState(t('saved'));
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) {
+      setSaveState(e.message, true);
+      pollStatus();
+    } else {
+      if (!saveQueue.has(qid)) saveQueue.set(qid, item); // keep the newest text, retry
+      saveFailures++;
+      setSaveState(t('notSaved'), true);
+      if (saveFailures === 3) say(msg('saveFailed'));
+      setTimeout(() => flushSave(qid), 3000);
+    }
+  } finally {
+    saving.delete(qid);
+    if (saveQueue.has(qid)) flushSave(qid);
+  }
+}
+
+async function flushAll() {
+  clearTimeout(manualTimer);
+  for (let i = 0; i < 20 && (saveQueue.size || saving.size); i++) {
+    for (const qid of saveQueue.keys()) flushSave(qid);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return !saveQueue.size && !saving.size;
+}
+
+function setSaveState(text, error = false) {
+  const s = $('#save-state');
+  s.textContent = text;
+  s.classList.toggle('error', error);
+}
+
+// ---------------------------------------------------------------- speech input
+
+// Short, unambiguous commands are acted on while the student is still speaking (from Chrome's
+// "interim" text) instead of waiting for the pause that produces the final text. This is what makes
+// "Hey, stop" respond immediately. Commands that need care (submit, replace, language, question
+// numbers) still wait for the final text.
+const INSTANT_ACTIONS = new Set([
+  'startDictation', 'stopDictation', 'nextQuestion', 'prevQuestion', 'help', 'undo',
+  'deleteLastWord', 'deleteLastSentence', 'newParagraph', 'fullStop', 'timeLeft',
+  'slower', 'faster', 'readAnswer', 'readLastLine',
+]);
+// After these commands, words that follow in the same breath are part of the answer.
+const TRAILING_DICTATION = new Set(['startDictation', 'newParagraph', 'fullStop']);
+const INSTANT_TTL_MS = 8000;
+
+// Language of the speech result being processed (the microphone switches between the student's
+// language and English, so a result can be in either).
+let resultLang = 'en-IN';
+const resultIsAnswerLanguage = () => resultLang === S.lang;
+
+function handleInterim(text, lang = 'en-IN') {
+  resultLang = lang;
+  $('#interim').textContent = text;
+  if (!text || !S.begun || S.status !== 'active' || S.awaitingConfirm || S.expectCommand) return;
+  if (S.instant && Date.now() - S.instant.at < INSTANT_TTL_MS) return; // already acted on this utterance
+  const { commands } = S.parser.split(text);
+  if (commands.length !== 1) return;
+  const cmd = S.parser.parse(commands[0]);
+  if (!cmd || !INSTANT_ACTIONS.has(cmd.action)) return;
+  S.instant = { action: cmd.action, wasDictating: S.dictating, at: Date.now() };
+  ACTIONS[cmd.action](cmd.args);
+}
+
+/** Add dictated words to the answer – only if they were recognised in the student's own language. */
+function appendAnswer(text) {
+  if (!resultIsAnswerLanguage()) return;
+  const r = edit.appendDictation(buffer().text, text);
+  commit(r.text, 'dictation', { chunkStart: r.chunkStart });
+}
+
+function handleSpeech(text, confidence, lang = 'en-IN') {
+  resultLang = lang;
+  if (!S.begun || S.status !== 'active') return;
+  const { dictation, commands, wakeOnly } = S.parser.split(text);
+
+  // The command in this utterance was already carried out from the interim text.
+  const instant = S.instant && Date.now() - S.instant.at < INSTANT_TTL_MS ? S.instant : null;
+  S.instant = null;
+  if (instant && commands.length) {
+    // Words before the wake word were spoken while writing was on, so they belong in the answer.
+    if (dictation && instant.wasDictating) appendAnswer(dictation);
+    const [first, ...others] = commands;
+    const p = S.parser.parsePrefix(first);
+    if (p && p.cmd.action === instant.action) {
+      if (p.rest && TRAILING_DICTATION.has(instant.action) && S.dictating) {
+        if (S.natural) {
+          // "Hey, start the exam" → nothing to write; "Hey, start plants make food" → write "plants make food".
+          understand(first).then((n) => {
+            if (n === undefined) appendAnswer(p.rest);
+            else if (n?.dictation && S.dictating) appendAnswer(n.dictation);
+          });
+        } else appendAnswer(p.rest);
+      }
+    } else {
+      others.unshift(first); // final text differs from what we acted on: treat it normally
+    }
+    (async () => {
+      for (const c of others) await runCommand(c);
+    })();
+    return;
+  }
+
+  // "Say a command" button, or the student said just "Hey": the whole utterance is a command.
+  if (S.expectCommand) {
+    endExpectCommand();
+    runCommand(commands.length ? commands.join(' ') : dictation);
+    return;
+  }
+  // Waiting for "confirm"/"cancel" after "submit": accept the answer with or without the wake word,
+  // and never write it into the answer.
+  if (S.awaitingConfirm) {
+    runCommand(commands[0] ?? dictation);
+    return;
+  }
+
+  // "Hey" was heard while listening in the student's language, but the English command after it was
+  // not recognised (it came out in their script in a way we don't know).
+  if (commands.length && lang !== 'en-IN' && commands.every((c) => !S.parser.parsePrefix(c))) {
+    if (S.natural) {
+      (async () => {
+        const n = await understand(commands.join(' '));
+        if (n) {
+          if (dictation && S.dictating) appendAnswer(dictation);
+          return execute(n);
+        }
+        if (S.pack.wakeIsCommonWord) {
+          if (S.dictating) appendAnswer(text.trim()); // Marathi "हे" = "this": an ordinary sentence
+          return;
+        }
+        if (dictation && S.dictating) appendAnswer(dictation);
+        beginExpectCommand();
+        say(msg('sayCommand'), { remember: false });
+      })();
+      return;
+    }
+    if (S.pack.wakeIsCommonWord) {
+      // Marathi "हे" also means "this": an ordinary sentence, keep it all as answer text.
+      if (S.dictating) appendAnswer(text.trim());
+      return;
+    }
+    // Keep what came before "Hey", then listen in English for the command (no words are written).
+    if (dictation && S.dictating) appendAnswer(dictation);
+    beginExpectCommand();
+    say(msg('sayCommand'), { remember: false });
+    return;
+  }
+
+  if (dictation) {
+    if (S.dictating) {
+      appendAnswer(dictation);
+    } else if (Date.now() - S.lastNotWriting > 45000) {
+      S.lastNotWriting = Date.now();
+      say(msg('notWriting'), { remember: false });
+    }
+  }
+  (async () => {
+    for (const c of commands) await runCommand(c);
+    if (wakeOnly) {
+      beginExpectCommand();
+      say(msg('sayCommand'), { remember: false });
+    }
+  })();
+}
+
+/** Listen for one command, in English (the microphone switches to English until it is heard). */
+function beginExpectCommand() {
+  S.expectCommand = true;
+  syncRecognitionLang();
+  clearTimeout(S.expectTimer);
+  S.expectTimer = setTimeout(() => {
+    endExpectCommand();
+    if (!S.dictating && !listensForCommands()) rec.stop();
+  }, 9000);
+  updateListenState();
+}
+
+function endExpectCommand() {
+  S.expectCommand = false;
+  clearTimeout(S.expectTimer);
+  syncRecognitionLang();
+  updateListenState();
+}
+
+function handleRecognitionError(code) {
+  const text = RECOGNITION_ERRORS[code] || 'Speech recognition error.';
+  const soft = code === 'network' || code === 'cloud-down'; // listening carries on
+  showBanner(text, soft ? 'warn' : 'error');
+  if (!soft) {
+    S.dictating = false;
+    updateListenState();
+  }
+}
+
+function toggleDictation() {
+  if (S.status !== 'active') return;
+  unlockAudio();
+  stopSpeaking();
+  if (S.dictating) {
+    S.dictating = false;
+    syncRecognitionLang();
+    beep({ times: 1, freq: 520 });
+    if (!listensForCommands()) rec.stop();
+  } else {
+    S.dictating = true;
+    endExpectCommand(); // also switches the microphone to the student's language
+    if (!rec.start()) {
+      S.dictating = false;
+      syncRecognitionLang();
+      return;
+    }
+    beep({ times: 1, freq: 1040 });
+  }
+  updateListenState();
+}
+
+function commandButton() {
+  if (S.status !== 'active') return;
+  unlockAudio();
+  stopSpeaking();
+  if (!rec.wanted && !rec.start()) return;
+  beginExpectCommand();
+  beep({ times: 1, freq: 1040 });
+}
+
+// ---------------------------------------------------------------- commands
+
+const ACTIONS = {
+  async readQuestion({ number } = {}) {
+    if (number != null) {
+      if (number < 1 || number > S.questions.length) return say(msg('noSuchQuestion', { n: number, total: S.questions.length }));
+      await goTo(number - 1, { read: false });
+    }
+    return readQuestion();
+  },
+  async nextQuestion() {
+    if (S.index >= S.questions.length - 1) return say(msg('lastQuestion'));
+    await goTo(S.index + 1, { read: true });
+  },
+  async prevQuestion() {
+    if (S.index === 0) return say(msg('firstQuestion'));
+    await goTo(S.index - 1, { read: true });
+  },
+  // Start/stop confirm with a short tone (high = writing, low = stopped) instead of speech:
+  // speaking would switch the microphone off for a moment and swallow the student's next words.
+  async startDictation() {
+    S.dictating = true;
+    syncRecognitionLang(); // listen in the student's language for the answer
+    if (!rec.wanted) rec.start();
+    beep({ times: 1, freq: 1040 });
+    vibrate([60]);
+    updateListenState();
+    $('#assistant-says').textContent = msg('dictationOn');
+  },
+  async stopDictation() {
+    S.dictating = false;
+    syncRecognitionLang(); // back to English: only commands are expected now
+    if (!listensForCommands()) rec.stop();
+    beep({ times: 1, freq: 520 });
+    vibrate([60]);
+    updateListenState();
+    $('#assistant-says').textContent = msg('dictationOff');
+  },
+  async deleteLastWord() {
+    const r = edit.deleteLastWord(buffer().text);
+    if (!r) return say(msg('nothingToDelete'));
+    commit(r.text, 'delete_last_word');
+    return say(msg('deletedWord', { word: r.removed }), { lang: S.lang });
+  },
+  async deleteLastSentence() {
+    const r = edit.deleteLastSentence(buffer().text, buffer().lastChunkStart);
+    if (!r) return say(msg('nothingToDelete'));
+    commit(r.text, 'delete_last_sentence');
+    return say(msg('deletedSentence'));
+  },
+  async replace({ old, new: neu, oldCandidates }) {
+    const r = edit.replaceWords(buffer().text, oldCandidates || [old], neu);
+    if (!r.count) return say(msg('notFound', { old }), { lang: S.lang });
+    commit(r.text, 'replace');
+    return say(msg(r.count > 1 ? 'replacedMany' : 'replaced', { old: r.matched, new: neu, count: r.count }), { lang: S.lang });
+  },
+  async newParagraph() {
+    const t = edit.newParagraph(buffer().text);
+    if (t != null) commit(t, 'new_paragraph');
+    return say(msg('newParagraph'));
+  },
+  async fullStop() {
+    const t = edit.addFullStop(buffer().text, S.pack.fullStop || '.');
+    if (t != null) commit(t, 'full_stop');
+    return say(msg('fullStop'));
+  },
+  async undo() {
+    const buf = buffer();
+    if (!buf.undo()) return say(msg('nothingToUndo'));
+    $('#answer').value = buf.text;
+    queueSave(question().id, buf.text, 'undo');
+    return say(msg('undone'));
+  },
+  async readAnswer() {
+    const text = buffer().text.trim();
+    if (!text) return say(msg('answerEmpty', { n: question().number }));
+    await say(msg('answerIntro', { n: question().number }));
+    return say(text, { lang: S.lang });
+  },
+  async readLastLine() {
+    const line = edit.lastSentence(buffer().text, buffer().lastChunkStart);
+    if (!line) return say(msg('answerEmpty', { n: question().number }));
+    await say(msg('lastLine'));
+    return say(line, { lang: S.lang });
+  },
+  async timeLeft() {
+    const r = timer.current();
+    const min = Math.floor(r / 60);
+    const sec = r % 60;
+    return say(msg(min && sec ? 'timeLeft' : min ? 'timeLeftMin' : 'timeLeftSec', { min, sec }));
+  },
+  async slower() {
+    setRate(speaker.rate - 0.2);
+    return say(msg('slower'));
+  },
+  async faster() {
+    setRate(speaker.rate + 0.2);
+    return say(msg('faster'));
+  },
+  async help() {
+    return requestHelp();
+  },
+  async submit() {
+    return askSubmit();
+  },
+  async confirm() {
+    if (!S.awaitingConfirm) return say(msg('unknown'));
+    return doSubmit();
+  },
+  async cancel() {
+    if (!S.awaitingConfirm) return;
+    cancelSubmit();
+    return say(msg('submitCancelled'));
+  },
+  async repeat() {
+    if (S.lastSpoken) return say(S.lastSpoken.text, { lang: S.lastSpoken.lang });
+    return readQuestion();
+  },
+  async listCommands() {
+    return say(msg('commandsList'));
+  },
+};
+
+/**
+ * Natural commands: when the words after "Hey" are not an exact command, the server asks a language model
+ * which action the student meant. Returns a command, null (not a command), or undefined (service unavailable).
+ * The model only chooses the action; any words it returns were checked on the server to be the student's own.
+ */
+async function understand(phrase, extra = {}) {
+  if (!S.natural || !String(phrase || '').trim()) return undefined;
+  $('#assistant-says').textContent = `Understanding: "${phrase}"…`;
+  try {
+    const r = await api(
+      'POST',
+      '/api/student/voice/intent',
+      { text: phrase, context: { dictating: S.dictating, confirming: S.awaitingConfirm, questionCount: S.questions.length, ...extra } },
+      { token },
+    );
+    if (!r || r.action === 'none' || !ACTIONS[r.action]) return null;
+    const args = {};
+    if (r.number) args.number = r.number;
+    if (r.action === 'replace') Object.assign(args, { old: r.old, new: r.new, oldCandidates: [r.old] });
+    return { action: r.action, args, dictation: r.dictation || '' };
+  } catch {
+    return undefined;
+  }
+}
+
+async function execute(cmd) {
+  // In the "Submit your exam?" dialog the spoken words match its buttons: "Yes, submit" / "Go back".
+  if (S.awaitingConfirm) {
+    if (cmd.action === 'submit') cmd = { ...cmd, action: 'confirm' }; // "Hey, submit" (again) = yes
+    else if (cmd.action === 'prevQuestion') cmd = { ...cmd, action: 'cancel' }; // "Hey, go back" = Go back
+  }
+  // Any other command while confirming a submission means "not yet".
+  if (S.awaitingConfirm && !['confirm', 'cancel', 'repeat', 'timeLeft', 'help', 'readAnswer'].includes(cmd.action)) {
+    cancelSubmit();
+  }
+  await ACTIONS[cmd.action]?.(cmd.args);
+  // "Hey, start plants make food": the answer words after "start" are written (exactly as spoken).
+  if (cmd.dictation && TRAILING_DICTATION.has(cmd.action) && S.dictating) appendAnswer(cmd.dictation);
+}
+
+async function runCommand(phrase) {
+  let cmd = S.parser.parse(phrase || '');
+  if (!cmd) {
+    const n = await understand(phrase);
+    if (n) return execute(n);
+    if (n === null) {
+      $('#assistant-says').textContent = `Not a command: "${phrase}"`;
+      return say(msg('unknown'), { remember: false });
+    }
+    // undefined: natural commands unavailable – exact commands only, as before.
+  }
+  // "Hey, start plants make food": run "start", then write the rest.
+  if (!cmd && !S.awaitingConfirm) {
+    const p = S.parser.parsePrefix(phrase);
+    if (p && TRAILING_DICTATION.has(p.cmd.action)) {
+      await ACTIONS[p.cmd.action](p.cmd.args);
+      if (S.dictating && p.rest) appendAnswer(p.rest);
+      return;
+    }
+  }
+  if (!cmd) {
+    $('#assistant-says').textContent = `Not a command: "${phrase}"`;
+    return say(msg('unknown'), { remember: false });
+  }
+  return execute(cmd);
+}
+
+function setRate(r) {
+  speaker.rate = Math.round(Math.min(1.8, Math.max(0.5, r)) * 10) / 10;
+  localStorage.setItem('pe_rate', String(speaker.rate));
+}
+
+async function goTo(index, { read }) {
+  if (index < 0 || index >= S.questions.length) return;
+  S.index = index;
+  renderQuestion();
+  api('POST', '/api/student/question', { index }, { token }).catch(() => {});
+  if (read) await readQuestion();
+}
+
+// ---------------------------------------------------------------- help / submit
+
+async function requestHelp() {
+  try {
+    await api('POST', '/api/student/help', {}, { token });
+    S.helpState = 'pending';
+    renderHelp();
+    beep({ times: 3 });
+    vibrate();
+    document.body.classList.add('flash-alert');
+    setTimeout(() => document.body.classList.remove('flash-alert'), 2200);
+    return say(msg('helpCalled'));
+  } catch (e) {
+    showBanner(e.message, 'error');
+  }
+}
+
+function renderHelp() {
+  const b = $('#help-btn');
+  b.textContent = S.helpState === 'pending' ? '🔔 Helper called' : S.helpState === 'acknowledged' ? '🔔 Helper is coming' : '🔔 Call helper';
+}
+
+function answeredCount() {
+  return S.questions.filter((q) => S.buffers.get(q.id).text.trim()).length;
+}
+
+function askSubmit() {
+  S.awaitingConfirm = true;
+  const answered = answeredCount();
+  $('#submit-summary').textContent = t('submitSummary', { answered, total: S.questions.length });
+  const d = $('#submit-dialog');
+  if (!d.open) d.showModal();
+  return say(msg('submitConfirm', { answered, total: S.questions.length }));
+}
+
+function cancelSubmit() {
+  S.awaitingConfirm = false;
+  const d = $('#submit-dialog');
+  if (d.open) d.close();
+}
+
+async function doSubmit() {
+  S.awaitingConfirm = false;
+  $('#submit-confirm').disabled = true;
+  const saved = await flushAll();
+  if (!saved) {
+    $('#submit-confirm').disabled = false;
+    showBanner('Some answers are not saved yet. Check the connection and try again.', 'error');
+    return say(msg('saveFailed'));
+  }
+  try {
+    await api('POST', '/api/student/submit', { confirm: true }, { token });
+    const d = $('#submit-dialog');
+    if (d.open) d.close();
+    return showDone('submitted', 'submitted_by_student', true);
+  } catch (e) {
+    showBanner(e.message, 'error');
+  } finally {
+    $('#submit-confirm').disabled = false;
+  }
+}
+
+function showDone(status, reason, speak) {
+  S.status = status;
+  S.dictating = false;
+  rec?.stop();
+  timer?.stop();
+  $$('dialog[open]').forEach((d) => d.close());
+  $('#begin-overlay').hidden = true;
+  $('#wait-overlay').hidden = true;
+  $('#pause-overlay').hidden = true;
+  const key = reason === 'time_up' ? 'timeUp' : status === 'ended' ? 'ended' : 'submitted';
+  $('#done-title').textContent = t(status === 'ended' ? 'doneEnded' : 'doneSubmitted');
+  $('#done-text').textContent = msg(key);
+  $('#sheet-link').href = `/sheet.html?t=${encodeURIComponent(token)}`;
+  $('#done-overlay').hidden = false;
+  if (speak) say(msg(key));
+}
+
+// ---------------------------------------------------------------- timer & status
+
+function timeWarning(sec) {
+  const key = sec === 600 ? 'warn10' : sec === 300 ? 'warn5' : 'warn1';
+  showBanner(S.enPack.messages[key] === msg(key) ? msg(key) : `${msg(key)} (${S.enPack.messages[key]})`, 'warn');
+  vibrate([300, 150, 300]);
+  beep({ times: 2, freq: 660 });
+  if (S.features.spokenTimer) say(msg(key));
+}
+
+let polling = false;
+async function pollStatus() {
+  if (polling || !S.data) return;
+  polling = true;
+  try {
+    const st = await api('GET', '/api/student/status', undefined, { token });
+    timer.sync(st.timing, st.status);
+    if (st.help.state !== S.helpState) {
+      const was = S.helpState;
+      S.helpState = st.help.state;
+      renderHelp();
+      if (was === 'pending' && st.help.state === 'acknowledged' && S.begun) say(msg('helpAck'));
+    }
+    if (st.status !== S.status) onStatusChange(S.status, st.status, st.endReason);
+  } catch (e) {
+    if (e.status === 401) fatal(e.message);
+    else showBanner('Connection lost. Your answers will be saved when it comes back.', 'warn');
+  } finally {
+    polling = false;
+  }
+}
+
+function onStatusChange(from, to, reason) {
+  S.status = to;
+  if (to === 'submitted' || to === 'ended') return showDone(to, reason, S.begun);
+  if (!S.begun) return;
+  if (to === 'paused') {
+    S.dictating = false;
+    rec.stop();
+    endExpectCommand();
+    $('#pause-overlay').hidden = false;
+    say(msg('paused'));
+  } else if (to === 'active') {
+    $('#wait-overlay').hidden = true;
+    $('#pause-overlay').hidden = true;
+    if (!S.started) startExamFlow();
+    else {
+      say(msg('resumed'));
+      if (listensForCommands()) rec.start();
+    }
+  }
+  updateListenState();
+}
+
+// ---------------------------------------------------------------- "Hey, begin"
+
+let beginRec = null;
+
+/**
+ * Browsers only let a page speak after a user interaction. When the exam page was opened by a click on
+ * this same site ("Start exam on this device" or "Open my exam"), Chrome usually carries that
+ * interaction over, and sound is allowed straight away. We test that with an AudioContext: if it starts
+ * in the "running" state, sound is allowed, so we speak a prompt and listen for "Hey, begin".
+ * Otherwise the page needs one tap, exactly as before.
+ */
+async function offerVoiceBegin() {
+  if (!recognitionSupported || !synthesisSupported || window.isSecureContext === false) return;
+  let allowed = false;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    allowed = ctx.state === 'running';
+    ctx.close();
+  } catch {
+    return;
+  }
+  if (!allowed) return;
+
+  await speaker.ready();
+  if (S.begun) return;
+  const prompt = msg('beginPrompt');
+  $('#begin-voice').textContent = prompt;
+  $('#begin-voice').hidden = false;
+  $('#begin-note').hidden = true;
+  // Speak the prompt first, then listen (so the app never hears its own "Hey, begin").
+  const res = await speaker.speakMixed(prompt, { prefer: [S.lang], fallback: uiLang() });
+  if (S.begun) return;
+  if (!res.ok && res.reason !== 'no-voice') {
+    // Speech was blocked after all: fall back to the tap.
+    $('#begin-voice').hidden = true;
+    $('#begin-note').hidden = false;
+    return;
+  }
+  beginRec = new Recognizer({
+    lang: 'en-IN', // "Hey, begin" is an English command
+    onFinal: (t) => {
+      const { commands } = S.parser.split(t);
+      const phrase = commands[0] ?? t; // "Hey, begin" or just "begin"
+      const cmd = S.parser.parse(phrase);
+      if (cmd?.action === 'startDictation') return begin();
+      if (!cmd && commands.length) {
+        // "Hey, start the exam", "Hey, let's begin" …
+        understand(phrase, { beginning: true }).then((n) => n?.action === 'startDictation' && begin());
+      }
+    },
+    onInterim: (t) => {
+      const { commands } = S.parser.split(t);
+      if (commands.length && S.parser.parse(commands[0])?.action === 'startDictation') begin();
+    },
+    onError: () => {
+      // Microphone not available yet: the tap still works.
+      $('#begin-voice').hidden = true;
+      $('#begin-note').hidden = false;
+    },
+  });
+  beginRec.start();
+}
+
+function stopVoiceBegin() {
+  if (!beginRec) return;
+  if (beginRec.dispose) beginRec.dispose();
+  else beginRec.stop();
+  beginRec = null;
+}
+
+async function begin() {
+  if (S.begun) return; // tap and voice can both arrive
+  stopVoiceBegin();
+  speaker.cancel();
+  unlockAudio();
+  S.begun = true;
+  $('#begin-overlay').hidden = true;
+  await speaker.ready();
+  checkVoices();
+  if (S.status === 'ready') {
+    $('#wait-overlay').hidden = false;
+    return;
+  }
+  if (S.status === 'paused') {
+    $('#pause-overlay').hidden = false;
+    S.started = true;
+    return say(msg('paused'));
+  }
+  startExamFlow();
+}
+
+async function startExamFlow() {
+  S.started = true;
+  $('#speak-btn').focus();
+  const intro = `${msg('welcome')} ${msg(S.features.handsFree ? 'howToHandsFree' : 'howTo')}`;
+  if (listensForCommands()) rec.start(); // listen for the wake word straight away
+  await say(intro);
+  if (S.features.autoReadQuestion) await readQuestion();
+}
+
+// ---------------------------------------------------------------- helper (PIN) controls
+
+function openHelperDialog() {
+  const d = $('#helper-dialog');
+  $('#helper-error').hidden = true;
+  $('#helper-pin').value = '';
+  const actions = { ready: ['start'], active: ['pause', 'end'], paused: ['resume', 'end'] }[S.status] || [];
+  const labels = { start: 'Start exam', pause: 'Pause', resume: 'Resume', end: 'End exam' };
+  $('#helper-actions').replaceChildren(
+    ...actions.map((a) =>
+      el('button', { type: 'button', class: `btn ${a === 'end' ? 'btn-danger' : ''}`, onclick: () => helperAction(a) }, labels[a]),
+    ),
+  );
+  d.showModal();
+  $('#helper-pin').focus();
+}
+
+async function helperAction(action) {
+  const pin = $('#helper-pin').value.trim();
+  const errBox = $('#helper-error');
+  if (!pin) {
+    errBox.textContent = 'Enter the helper PIN.';
+    errBox.hidden = false;
+    return;
+  }
+  if (action === 'end' && !confirm('End this exam now? The student will not be able to continue.')) return;
+  try {
+    await api('POST', '/api/student/helper-action', { action, pin }, { token });
+    $('#helper-dialog').close();
+    await pollStatus();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.hidden = false;
+    $('#helper-pin').select();
+  }
+}
+
+// ---------------------------------------------------------------- UI bindings
+
+function bindUi() {
+  $('#begin-btn').addEventListener('click', begin);
+  // A tap anywhere on the begin screen works too (a blind student need not find the button).
+  $('#begin-overlay').addEventListener('click', begin);
+  $('#speak-btn').addEventListener('click', toggleDictation);
+  $('#cmd-btn').addEventListener('click', commandButton);
+  $('#helper-btn').addEventListener('click', openHelperDialog);
+  $$('[data-helper-open]').forEach((b) => b.addEventListener('click', openHelperDialog));
+  $('#helper-close').addEventListener('click', () => $('#helper-dialog').close());
+  $('#helper-form').addEventListener('submit', (e) => e.preventDefault());
+
+  // On-screen buttons run exactly the same actions as voice commands.
+  $$('[data-action]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (S.status !== 'active') return;
+      unlockAudio();
+      stopSpeaking();
+      ACTIONS[b.dataset.action]?.({});
+    }),
+  );
+
+  $('#submit-confirm').addEventListener('click', doSubmit);
+  $('#submit-cancel').addEventListener('click', () => {
+    cancelSubmit();
+    say(msg('submitCancelled'));
+  });
+  $('#submit-dialog').addEventListener('close', () => (S.awaitingConfirm = false));
+
+  // Touch / keyboard editing (dyslexia profile, or helper-enabled).
+  $('#answer').addEventListener('input', (e) => {
+    if (e.target.readOnly || S.status !== 'active') return;
+    buffer().apply(e.target.value, { manual: true });
+    setSaveState(t('saving'));
+    clearTimeout(manualTimer);
+    const qid = question().id;
+    manualTimer = setTimeout(() => queueSave(qid, S.buffers.get(qid).text, 'manual_edit'), 800);
+  });
+
+  // Space bar toggles speaking (desktop), Escape stops the app talking.
+  document.addEventListener('keydown', (e) => {
+    const typing = e.target.closest('textarea, input, select, dialog');
+    if (e.key === 'Escape' && S.speaking) stopSpeaking();
+    if (e.code === 'Space' && !typing && !e.target.closest('button') && S.begun) {
+      e.preventDefault();
+      toggleDictation();
+    }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (saveQueue.size || saving.size) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') pollStatus();
+  });
+}
+
+init();

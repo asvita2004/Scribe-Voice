@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b6e69">
+  <title>Exam – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&family=Lexend:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/accessibility.css">
+</head>
+<body class="exam-body">
+  <header class="exam-bar">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></svg></span>
+    <span class="q-count" id="q-count">Question – of –</span>
+    <span class="timer" id="timer" role="timer" aria-label="Time left">--:--</span>
+    <span class="listen-state" id="listen-state" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="listen-text">Microphone off</span></span>
+    <button type="button" class="btn btn-ghost btn-sm helper-corner" id="helper-btn">Helper</button>
+  </header>
+
+  <div id="banner" class="alert exam-banner" role="status" hidden></div>
+
+  <main class="exam-main" id="main">
+    <section class="card question-card" aria-labelledby="q-label">
+      <h1 class="q-label" id="q-label">Question</h1>
+      <p class="q-text" id="q-text"></p>
+      <ol class="q-options" id="q-options" hidden></ol>
+      <div class="row">
+        <button type="button" class="btn btn-secondary" data-action="readQuestion">🔊 Read question</button>
+        <span class="small muted" id="q-marks"></span>
+      </div>
+    </section>
+
+    <section class="card answer-card" aria-labelledby="answer-label">
+      <label id="answer-label" for="answer">Your answer</label>
+      <textarea id="answer" class="answer-box" rows="6" dir="auto" spellcheck="false" autocomplete="off"></textarea>
+      <div class="interim" id="interim" aria-hidden="true"></div>
+      <div class="row">
+        <span class="save-state" id="save-state" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <span class="small muted" id="assistant-says" aria-hidden="true"></span>
+      </div>
+    </section>
+
+    <div class="speak-zone">
+      <button type="button" class="speak-btn" id="speak-btn" aria-pressed="false">
+        <span id="speak-icon" aria-hidden="true"></span><span id="speak-label">Tap to speak your answer</span>
+      </button>
+      <button type="button" class="btn btn-secondary cmd-btn" id="cmd-btn">Say a command</button>
+    </div>
+
+    <nav aria-label="Exam controls">
+      <h2 class="controls-group-title" id="group-questions">Questions</h2>
+      <div class="controls">
+        <button type="button" class="btn btn-secondary" data-action="prevQuestion">← Previous</button>
+        <button type="button" class="btn btn-secondary" data-action="nextQuestion">Next →</button>
+        <button type="button" class="btn btn-secondary" data-action="readAnswer">🔊 Read my answer</button>
+        <button type="button" class="btn btn-secondary" data-action="timeLeft">⏱ Time left</button>
+      </div>
+      <h2 class="controls-group-title" id="group-edit">Edit</h2>
+      <div class="controls">
+        <button type="button" class="btn btn-secondary" data-action="deleteLastWord">Delete last word</button>
+        <button type="button" class="btn btn-secondary" data-action="deleteLastSentence">Delete last sentence</button>
+        <button type="button" class="btn btn-secondary" data-action="newParagraph">New paragraph</button>
+        <button type="button" class="btn btn-secondary" data-action="undo">Undo</button>
+      </div>
+      <h2 class="controls-group-title" id="group-finish">Finish</h2>
+      <div class="controls">
+        <button type="button" class="btn btn-accent" data-action="help" id="help-btn">🔔 Call helper</button>
+        <button type="button" class="btn" data-action="submit">Submit exam</button>
+      </div>
+    </nav>
+
+    <details class="card">
+      <summary><strong id="commands-title">Voice commands</strong></summary>
+      <p class="small muted" id="commands-help">Say "Hey" first, then the command in English. If it is not understood, say "Hey", wait for the beep, then say the command.</p>
+      <ul id="command-help" class="small"></ul>
+    </details>
+  </main>
+
+  <!-- Overlays -->
+  <div class="overlay" id="loading-overlay">
+    <div class="panel"><p>Loading your exam…</p></div>
+  </div>
+
+  <div class="overlay" id="begin-overlay" hidden>
+    <div class="panel">
+      <h1 id="begin-title">Scribe Voice</h1>
+      <p id="begin-student" class="muted"></p>
+      <button type="button" class="btn begin-btn" id="begin-btn">Tap to begin</button>
+      <p class="begin-voice" id="begin-voice" role="status" hidden></p>
+      <p class="small muted" id="begin-note">Tapping allows the app to speak and use the microphone.</p>
+    </div>
+  </div>
+
+  <div class="overlay" id="wait-overlay" hidden>
+    <div class="panel" role="status">
+      <h1 id="wait-title">Waiting for the helper to start the exam</h1>
+      <p class="muted" id="wait-text">The exam starts as soon as the helper presses Start.</p>
+      <button type="button" class="btn btn-secondary" data-helper-open>Helper: start with PIN</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="pause-overlay" hidden>
+    <div class="panel" role="status">
+      <h1 id="pause-title">Exam paused</h1>
+      <p class="muted" id="pause-text">The helper has paused the exam. The timer is stopped.</p>
+      <button type="button" class="btn btn-secondary" data-helper-open>Helper controls</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="done-overlay" hidden>
+    <div class="panel" role="status">
+      <h1 id="done-title">Exam submitted</h1>
+      <p id="done-text" class="muted"></p>
+      <a class="btn btn-lg" id="sheet-link" href="#">View answer sheet</a>
+    </div>
+  </div>
+
+  <div class="overlay" id="fatal-overlay" hidden>
+    <div class="panel" role="alert">
+      <h1>Cannot open the exam</h1>
+      <p id="fatal-text"></p>
+      <a class="btn" href="/">Go to the start page</a>
+    </div>
+  </div>
+
+  <!-- Dialogs -->
+  <dialog id="submit-dialog" aria-labelledby="submit-title">
+    <div class="dialog-body">
+      <h2 id="submit-title">Submit your exam?</h2>
+      <p id="submit-summary"></p>
+      <p class="muted small" id="submit-note">After submitting you cannot change your answers.</p>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary btn-lg" id="submit-cancel">Go back</button>
+      <button type="button" class="btn btn-lg" id="submit-confirm">Yes, submit</button>
+    </div>
+  </dialog>
+
+  <dialog id="helper-dialog" aria-labelledby="helper-title">
+    <form method="dialog" class="dialog-body" id="helper-form" novalidate>
+      <h2 id="helper-title">Helper controls</h2>
+      <p class="muted small">Only the helper can pause, resume, start or end the exam.</p>
+      <div id="helper-error" class="alert alert-error" role="alert" hidden></div>
+      <div class="field">
+        <label for="helper-pin">Helper PIN</label>
+        <input id="helper-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" pattern="[0-9]*">
+      </div>
+      <div class="row" id="helper-actions"></div>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="helper-close">Close</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/js/exam.js"></script>
+</body>
+</html>

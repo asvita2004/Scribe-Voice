@@ -1,0 +1,340 @@
+// End-to-end API tests against a real server on a temporary database.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openDatabase } from '../server/db.js';
+import { createApp } from '../server/app.js';
+
+let server, base, db, tmp;
+
+before(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pesi-test-'));
+  db = openDatabase(tmp, { seedDemo: true, demoPassword: 'demo1234', demoPin: '2468' });
+  const { app } = createApp(db, {
+    root: path.resolve('.'),
+    sessionSecret: null,
+    sessionMaxAgeMs: 3600_000,
+    trustProxy: '',
+    wisprApiKey: '',
+    wisprApiUrl: '',
+    loginMaxPerMinute: 1000,
+  });
+  await new Promise((r) => (server = app.listen(0, r)));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  server.close();
+  db.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+/** Minimal client with a cookie jar. */
+function client() {
+  let cookie = '';
+  return async function call(method, url, body, headers = {}) {
+    const res = await fetch(base + url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-PE': '1', ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* not json */
+    }
+    return { status: res.status, data };
+  };
+}
+
+async function loggedInHelper() {
+  const h = client();
+  const r = await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  assert.equal(r.status, 200);
+  return h;
+}
+
+async function newSession(h, overrides = {}) {
+  const papers = await h('GET', '/api/helper/papers');
+  // The paper must be in the student's language.
+  const paper = papers.data.papers.find((p) => p.language === (overrides.language || 'en-IN'));
+  const r = await h('POST', '/api/helper/sessions', {
+    studentIdentifier: `Roll-${Math.random().toString(36).slice(2, 7)}`,
+    profiles: ['visual'],
+    language: 'en-IN',
+    examId: paper.id,
+    durationMin: 30,
+    extraMin: 10,
+    options: { highContrast: true },
+    ...overrides,
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const open = await h('POST', `/api/helper/sessions/${r.data.session.id}/open`, {});
+  const token = new URL(base + open.data.url).searchParams.get('t');
+  return { id: r.data.session.id, joinCode: r.data.session.joinCode, token };
+}
+
+const student = (token) => {
+  const c = client();
+  return (method, url, body) => c(method, url, body, { 'X-Exam-Token': token });
+};
+
+test('health and config work without login or Wispr key', async () => {
+  const c = client();
+  assert.equal((await c('GET', '/api/health')).status, 200);
+  const cfg = await c('GET', '/api/config');
+  assert.equal(cfg.data.smartMode.enabled, false);
+  assert.ok(cfg.data.languages.some((l) => l.code === 'ta-IN'));
+  assert.equal(cfg.data.profiles.filter((p) => p.available).length, 3);
+});
+
+test('login: valid, invalid, protected routes, logout', async () => {
+  const c = client();
+  assert.equal((await c('GET', '/api/helper/sessions')).status, 401);
+  assert.equal((await c('POST', '/api/auth/login', { username: 'helper', password: 'wrong' })).status, 401);
+  assert.equal((await c('POST', '/api/auth/login', { username: 'nobody', password: 'x' })).status, 401);
+  assert.equal((await c('POST', '/api/auth/login', { username: 'helper' })).status, 400);
+  const ok = await c('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.role, 'helper');
+  assert.equal(ok.data.user.password_hash, undefined);
+  assert.equal((await c('GET', '/api/auth/me')).status, 200);
+  assert.equal((await c('GET', '/api/helper/sessions')).status, 200);
+  // Teacher-only route is forbidden to a helper.
+  assert.equal((await c('GET', '/api/papers')).status, 403);
+  await c('POST', '/api/auth/logout', {});
+  assert.equal((await c('GET', '/api/auth/me')).status, 401);
+});
+
+test('expired session in the store is rejected', async () => {
+  const h = await loggedInHelper();
+  db.prepare('UPDATE http_sessions SET expires = ?').run(Date.now() - 1000);
+  assert.equal((await h('GET', '/api/helper/sessions')).status, 401);
+});
+
+test('mutating requests without the X-PE header are blocked (CSRF)', async () => {
+  const res = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'helper', password: 'demo1234' }),
+  });
+  assert.equal(res.status, 403);
+});
+
+test('session creation validates profiles, language and paper', async () => {
+  const h = await loggedInHelper();
+  const papers = (await h('GET', '/api/helper/papers')).data.papers;
+  const tamilPaper = papers.find((p) => p.language === 'ta-IN');
+  const englishPaper = papers.find((p) => p.language === 'en-IN');
+  const base = { studentIdentifier: 'S1', language: 'ta-IN', examId: tamilPaper.id };
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: [] })).status, 400);
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['hearing'] })).status, 400);
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual'], language: 'xx' })).status, 400);
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual'], examId: 99999 })).status, 400);
+  // The paper must be written in the student's language.
+  const mismatch = await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual'], examId: englishPaper.id });
+  assert.equal(mismatch.status, 400);
+  assert.match(mismatch.data.error, /different language/);
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual', 'motor'] })).status, 201);
+});
+
+test('sample papers exist in all six languages', async () => {
+  const h = await loggedInHelper();
+  const langs = new Set((await h('GET', '/api/helper/papers')).data.papers.map((p) => p.language));
+  for (const l of ['en-IN', 'ta-IN', 'hi-IN', 'bn-IN', 'te-IN', 'mr-IN']) assert.ok(langs.has(l), `paper in ${l}`);
+});
+
+test('full exam journey: join, start, answer, edit, help, submit, sheet', async () => {
+  const h = await loggedInHelper();
+  const { id, joinCode, token } = await newSession(h);
+
+  // Join with the 6-character code (as typed on the student phone).
+  const j = await client()('POST', '/api/student/join', { code: joinCode.toLowerCase() });
+  assert.equal(j.status, 200);
+  assert.ok(j.data.url.includes(token));
+
+  const s = student(token);
+  let st = await s('GET', '/api/student/state');
+  assert.equal(st.status, 200);
+  assert.equal(st.data.session.status, 'ready');
+  assert.equal(st.data.timing.total, 40 * 60);
+  assert.equal(st.data.session.profile.features.highContrast, true);
+  assert.equal(st.data.session.profile.features.autoReadQuestion, true);
+  const [q1, q2] = st.data.questions;
+
+  // Answers cannot be written before the exam starts.
+  assert.equal((await s('PUT', `/api/student/answers/${q1.id}`, { text: 'x', action: 'dictation' })).status, 409);
+
+  // Wrong PIN, then helper starts the exam on the student device with the right PIN.
+  assert.equal((await s('POST', '/api/student/helper-action', { action: 'start', pin: '0000' })).status, 403);
+  assert.equal((await s('POST', '/api/student/helper-action', { action: 'start', pin: '2468' })).data.status, 'active');
+
+  assert.equal((await s('POST', '/api/student/question', { index: 1 })).status, 200);
+  assert.equal((await s('POST', '/api/student/question', { index: 99 })).status, 400);
+
+  const tamil = 'ஒளிச்சேர்க்கை என்பது தாவரங்கள் உணவு தயாரிக்கும் முறை';
+  assert.equal((await s('PUT', `/api/student/answers/${q1.id}`, { text: tamil, action: 'dictation' })).data.changed, true);
+  assert.equal((await s('PUT', `/api/student/answers/${q1.id}`, { text: tamil, action: 'dictation' })).data.changed, false);
+  await s('PUT', `/api/student/answers/${q1.id}`, { text: 'ஒளிச்சேர்க்கை என்பது', action: 'delete_last_word' });
+  await s('PUT', `/api/student/answers/${q2.id}`, { text: 'Solid, liquid, gas', action: 'dictation' });
+  assert.equal((await s('PUT', `/api/student/answers/${q2.id}`, { text: 'x', action: 'rewrite_with_ai' })).status, 400);
+
+  // Help request reaches the helper dashboard; duplicates are merged; helper acknowledges.
+  assert.equal((await s('POST', '/api/student/help', {})).data.duplicate, false);
+  assert.equal((await s('POST', '/api/student/help', {})).data.duplicate, true);
+  let list = (await h('GET', '/api/helper/sessions')).data.sessions;
+  let row = list.find((x) => x.id === id);
+  assert.ok(row.helpPendingSince);
+  assert.equal(row.answeredCount, 2);
+  assert.equal((await h('POST', `/api/helper/sessions/${id}/help/ack`, {})).status, 200);
+  assert.equal((await s('GET', '/api/student/status')).data.help.state, 'acknowledged');
+
+  // Helper cannot read the sheet while the exam is running.
+  assert.equal((await h('GET', `/api/helper/sessions/${id}/sheet`)).status, 400);
+
+  // Pause blocks edits; resume allows them again.
+  await h('POST', `/api/helper/sessions/${id}/pause`, {});
+  assert.equal((await s('PUT', `/api/student/answers/${q2.id}`, { text: 'changed', action: 'manual_edit' })).status, 409);
+  await h('POST', `/api/helper/sessions/${id}/resume`, {});
+
+  assert.equal((await s('POST', '/api/student/submit', {})).status, 400); // needs confirm
+  const sub = await s('POST', '/api/student/submit', { confirm: true });
+  assert.equal(sub.data.status, 'submitted');
+
+  // Locked after submission.
+  assert.equal((await s('PUT', `/api/student/answers/${q2.id}`, { text: 'late', action: 'manual_edit' })).status, 409);
+  assert.equal((await client()('POST', '/api/student/join', { code: joinCode })).status, 404);
+
+  const sheet = await h('GET', `/api/helper/sessions/${id}/sheet`);
+  assert.equal(sheet.status, 200);
+  assert.equal(sheet.data.questions[0].answer, 'ஒளிச்சேர்க்கை என்பது');
+  assert.equal(sheet.data.questions[1].answer, 'Solid, liquid, gas');
+  assert.equal(sheet.data.integrity.edits, 3);
+  assert.equal(sheet.data.integrity.helpRequests, 1);
+  assert.equal(sheet.data.integrity.pauses, 1);
+  assert.equal((await s('GET', '/api/student/sheet')).status, 200);
+
+  const log = (await h('GET', `/api/helper/sessions/${id}/log`)).data.log.map((e) => e.event);
+  for (const e of ['session_created', 'exam_started', 'question_accessed', 'answer_saved', 'answer_edited', 'help_requested', 'help_acknowledged', 'exam_paused', 'exam_resumed', 'exam_submitted', 'helper_pin_failed']) {
+    assert.ok(log.includes(e), `log has ${e}`);
+  }
+});
+
+test('sessions are independent: tokens only reach their own answers', async () => {
+  const h = await loggedInHelper();
+  const a = await newSession(h);
+  const b = await newSession(h, { profiles: ['dyslexia'], language: 'hi-IN' });
+  await h('POST', `/api/helper/sessions/${a.id}/start`, {});
+  await h('POST', `/api/helper/sessions/${b.id}/start`, {});
+  const sa = student(a.token);
+  const sb = student(b.token);
+  const qa = (await sa('GET', '/api/student/state')).data.questions[0];
+  await sa('PUT', `/api/student/answers/${qa.id}`, { text: 'answer A', action: 'dictation' });
+  const stateB = (await sb('GET', '/api/student/state')).data;
+  assert.deepEqual(stateB.answers, {});
+  assert.equal(stateB.session.language, 'hi-IN');
+  assert.equal(stateB.session.profile.features.wordHighlight, true);
+  assert.equal((await student('not-a-real-token-xxxxxxxxxxxx')('GET', '/api/student/state')).status, 401);
+});
+
+test('timer survives refresh and auto-submits when time runs out', async () => {
+  const h = await loggedInHelper();
+  const { id, token } = await newSession(h, { durationMin: 1, extraMin: 0 });
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  const s = student(token);
+  const t1 = (await s('GET', '/api/student/status')).data.timing.remaining;
+  assert.ok(t1 <= 60 && t1 >= 58);
+  // Pretend the exam started 2 minutes ago.
+  db.prepare('UPDATE exam_sessions SET started_at = ? WHERE id = ?').run(Date.now() - 120_000, id);
+  const st = (await s('GET', '/api/student/status')).data;
+  assert.equal(st.status, 'submitted');
+  assert.equal(st.endReason, 'time_up');
+  assert.equal(st.timing.remaining, 0); // never negative
+});
+
+test('pause freezes the timer', async () => {
+  const h = await loggedInHelper();
+  const { id, token } = await newSession(h, { durationMin: 10, extraMin: 0 });
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  await h('POST', `/api/helper/sessions/${id}/pause`, {});
+  // Simulate a 5-minute pause.
+  db.prepare('UPDATE exam_sessions SET paused_at = paused_at - 300000, started_at = started_at - 300000 WHERE id = ?').run(id);
+  await h('POST', `/api/helper/sessions/${id}/resume`, {});
+  const rem = (await student(token)('GET', '/api/student/status')).data.timing.remaining;
+  assert.ok(rem >= 598, `remaining was ${rem}`);
+});
+
+test('helper end locks the exam and releases the sheet', async () => {
+  const h = await loggedInHelper();
+  const { id, token } = await newSession(h);
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  assert.equal((await h('POST', `/api/helper/sessions/${id}/end`, {})).data.status, 'ended');
+  assert.equal((await h('POST', `/api/helper/sessions/${id}/end`, {})).status, 409);
+  assert.equal((await student(token)('GET', '/api/student/sheet')).status, 200);
+});
+
+test('helper removes a student: running exams protected, record kept, device locked out', async () => {
+  const h = await loggedInHelper();
+  const { id, token, joinCode } = await newSession(h);
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  // A running exam cannot be removed.
+  assert.equal((await h('DELETE', `/api/helper/sessions/${id}`)).status, 409);
+  await h('POST', `/api/helper/sessions/${id}/end`, {});
+  assert.equal((await h('DELETE', `/api/helper/sessions/${id}`)).status, 200);
+  // Gone from the dashboard (both scopes) and from helper routes.
+  for (const scope of ['today', 'all']) {
+    const list = (await h('GET', `/api/helper/sessions?scope=${scope}`)).data.sessions;
+    assert.ok(!list.some((s) => s.id === id));
+  }
+  assert.equal((await h('GET', `/api/helper/sessions/${id}`)).status, 404);
+  assert.equal((await h('DELETE', `/api/helper/sessions/${id}`)).status, 404);
+  // The student device can no longer open it.
+  assert.equal((await student(token)('GET', '/api/student/state')).status, 401);
+  assert.equal((await client()('POST', '/api/student/join', { code: joinCode })).status, 404);
+  // …but the record and its integrity log are kept in the database.
+  const row = db.prepare('SELECT removed_at, removed_by FROM exam_sessions WHERE id = ?').get(id);
+  assert.ok(row.removed_at && row.removed_by);
+  const events = db.prepare('SELECT event FROM integrity_logs WHERE session_id = ?').all(id).map((r) => r.event);
+  assert.ok(events.includes('session_removed'));
+  // A session that never started can be removed directly.
+  const ready = await newSession(h);
+  assert.equal((await h('DELETE', `/api/helper/sessions/${ready.id}`)).status, 200);
+});
+
+test('teacher builds, publishes and protects papers', async () => {
+  const t = client();
+  await t('POST', '/api/auth/login', { username: 'teacher', password: 'demo1234' });
+  const bad = await t('POST', '/api/papers', { title: '', language: 'en-IN', durationMin: 10, questions: [] });
+  assert.equal(bad.status, 400);
+  const created = await t('POST', '/api/papers', {
+    title: 'Maths quiz',
+    subject: 'Maths',
+    language: 'ta-IN',
+    durationMin: 20,
+    instructions: '',
+    questions: [{ text: 'இரண்டும் இரண்டும் எவ்வளவு?', marks: 2 }, { text: 'What is 3 x 3?', marks: '' }],
+  });
+  assert.equal(created.status, 201);
+  const pid = created.data.paper.id;
+  assert.equal(created.data.paper.status, 'draft');
+  assert.equal(created.data.paper.questions[1].marks, null);
+  assert.equal((await t('POST', `/api/papers/${pid}/publish`, {})).data.paper.status, 'published');
+
+  // Used papers are frozen.
+  const h = await loggedInHelper();
+  await h('POST', '/api/helper/sessions', { studentIdentifier: 'T1', profiles: ['motor'], language: 'ta-IN', examId: pid });
+  const upd = await t('PUT', `/api/papers/${pid}`, { title: 'X', language: 'en-IN', durationMin: 5, questions: [{ text: 'q' }] });
+  assert.equal(upd.status, 409);
+  assert.equal((await t('DELETE', `/api/papers/${pid}`)).status, 409);
+  const dup = await t('POST', `/api/papers/${pid}/duplicate`, {});
+  assert.equal(dup.status, 201);
+  assert.equal(dup.data.paper.questions.length, 2);
+  assert.equal((await t('DELETE', `/api/papers/${dup.data.paper.id}`)).status, 200);
+  // Smart mode is off without a key.
+  assert.equal((await t('POST', '/api/papers/smart-transcribe', { audioBase64: 'AAAA' })).status, 501);
+});

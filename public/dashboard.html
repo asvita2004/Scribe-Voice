@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exam room – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="/dashboard.html">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></svg></span>
+        <span class="brand-name">Scribe Voice<small id="school-name">Exam room</small></span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/dashboard.html" aria-current="page">Exam room</a>
+        <a href="/setup.html">New student</a>
+        <a href="/teacher.html" id="nav-papers" hidden>Question papers</a>
+        <button type="button" id="logout">Log out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <div id="help-banner" class="help-banner" role="alert" hidden></div>
+
+    <div class="page-head">
+      <div>
+        <h1>Exam room</h1>
+        <p id="summary">Loading…</p>
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn-secondary" id="sound-toggle" aria-pressed="false">Turn on sound alerts</button>
+        <label class="visually-hidden" for="scope">Show</label>
+        <select id="scope" style="width:auto">
+          <option value="today">Today and running</option>
+          <option value="all">All sessions</option>
+        </select>
+        <a class="btn" href="/setup.html">+ New student</a>
+      </div>
+    </div>
+
+    <div id="load-error" class="alert alert-error" role="alert" hidden></div>
+    <div id="sessions" class="grid grid-3" aria-live="polite"></div>
+  </main>
+
+  <dialog id="log-dialog" aria-labelledby="log-title">
+    <div class="dialog-body">
+      <h2 id="log-title">Integrity log</h2>
+      <ul id="log-list" class="log-list"></ul>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" data-close>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-body">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p id="confirm-text"></p>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirm-ok">Confirm</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/js/helper.js"></script>
+  <script type="module" src="/js/pagetours.js"></script>
+</body>
+</html>
