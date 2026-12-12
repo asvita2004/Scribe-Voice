@@ -209,6 +209,22 @@ export function createExamService(db, integrity) {
     return q.byId.get(s.id);
   }
 
+  /**
+   * "Start all": every waiting student of this school starts at the same moment (one timestamp, one
+   * transaction), so nobody gets a head start. Returns how many were started.
+   */
+  function startAll(schoolId, actor) {
+    const now = Date.now();
+    const waiting = q.listForSchool.all(schoolId, 'today', now).filter((r) => r.status === 'ready').map((r) => q.byId.get(r.id));
+    db.transaction(() => {
+      for (const s of waiting) {
+        q.setStatus.run({ ...s, status: 'active', started_at: now });
+        integrity.log(s.id, 'exam_started', { together: waiting.length }, actor, now);
+      }
+    })();
+    return waiting.length;
+  }
+
   function submit(s) {
     s = refresh(s);
     if (s.status === 'submitted') return s; // idempotent
@@ -300,7 +316,7 @@ export function createExamService(db, integrity) {
     });
   }
 
-  return { refresh, getById, getByToken, remove, byCode: (c) => refresh(q.byCode.get(c) || null), create, transition, submit, setCurrentQuestion, details, listForSchool, questionsFor: (examId) => q.questions.all(examId) };
+  return { refresh, getById, getByToken, remove, byCode: (c) => refresh(q.byCode.get(c) || null), create, transition, startAll, submit, setCurrentQuestion, details, listForSchool, questionsFor: (examId) => q.questions.all(examId) };
 }
 
 export { HttpError };

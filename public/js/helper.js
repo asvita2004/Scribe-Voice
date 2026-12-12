@@ -77,6 +77,24 @@ async function act(s, action) {
   }
 }
 
+async function startEveryone() {
+  const waiting = sessions.filter((s) => s.status === 'ready');
+  if (!waiting.length) return;
+  const ok = await confirmAction(
+    `Start all ${waiting.length} students now?`,
+    `${waiting.map((s) => s.studentIdentifier).join(', ')} will all start at the same moment, and their timers begin. Check that every student is on the "Waiting" screen first.`,
+    'Start all',
+  );
+  if (!ok) return;
+  try {
+    const { started } = await api('POST', '/api/helper/sessions/start-all', {});
+    toast(`${started} students started together.`);
+    refresh();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
 async function openOnThisDevice(s, startFirst) {
   try {
     // Handing this laptop to the student: the exam page has its own lock.
@@ -263,6 +281,10 @@ function render() {
   const waiting = sessions.filter((s) => s.status === 'ready').length;
   const done = sessions.filter((s) => ['submitted', 'ended'].includes(s.status)).length;
   $('#summary').textContent = `${running} in progress · ${waiting} waiting · ${done} finished`;
+  // One button starts every waiting student at the same moment.
+  const startAll = $('#start-all');
+  startAll.hidden = waiting < 2;
+  startAll.textContent = `▶ Start all ${waiting} students`;
 
   const needHelp = sessions.filter((s) => s.helpPendingSince);
   // The banner is rebuilt on every refresh: one line per student, help requests first.
@@ -366,6 +388,7 @@ const HELPER_LOG = {
   student_registered: (d) => `Registered ${d?.identifier || 'a student'}`,
   student_face_deleted: (d) => `Deleted the face of ${d?.identifier || 'a student'}`,
 };
+$('#start-all').addEventListener('click', startEveryone);
 $('#helper-log-btn').addEventListener('click', async () => {
   const { activity } = await api('GET', '/api/helper/activity');
   $('#log-title').textContent = 'Helper log';

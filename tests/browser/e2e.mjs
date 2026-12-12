@@ -787,6 +787,50 @@ try {
   await evaluate(`localStorage.setItem('pe_test_no_proctor', '1')`);
   step('helper: exam room locked to full screen while students write; exits are logged; unlocks when all have submitted');
 
+  // "Start all": the helper starts every waiting student at the same moment.
+  const waitingIds = JSON.parse(await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const papers = (await (await fetch('/api/helper/papers', { headers: H })).json()).papers;
+    const paper = papers.find((p) => p.language === 'en-IN');
+    const ids = [];
+    for (const who of ['Roll 301', 'Roll 302', 'Roll 303']) {
+      const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: who, profiles: ['motor'], language: 'en-IN', examId: paper.id, durationMin: 30 }) })).json()).session;
+      ids.push(s.id);
+    }
+    const { url } = await (await fetch('/api/helper/sessions/' + ids[0] + '/open', { method: 'POST', headers: H, body: '{}' })).json();
+    return JSON.stringify({ ids, url });
+  })()`));
+  // Roll 301 is on the "Waiting" screen.
+  await go(waitingIds.url);
+  await waitFor('!document.querySelector("#begin-overlay").hidden', 'student: tap to begin');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('!document.querySelector("#wait-overlay").hidden', 'student waits for the helper');
+  const studentUrl = waitingIds.url;
+  await go('/dashboard.html');
+  await waitFor('!document.querySelector("#start-all").hidden', 'Start all button shown');
+  assert.equal(await evaluate('document.querySelector("#start-all").textContent'), '▶ Start all 3 students');
+  await shot('21a-start-all', { width: 1280, height: 900, mobile: false });
+  await evaluate(`document.querySelector('#start-all').click()`);
+  await waitFor('document.querySelector("#confirm-dialog")?.open', 'confirm start all');
+  { const t = await evaluate('document.querySelector("#confirm-text").textContent'); for (const r of ["Roll 301", "Roll 302", "Roll 303"]) assert.ok(t.includes(r), r); }
+  await evaluate(`document.querySelector('#confirm-ok').click()`);
+  await waitFor('document.querySelector("#start-all").hidden', 'nobody left waiting');
+  const starts = JSON.parse(await evaluate(`(async () => {
+    const { sessions } = await (await fetch('/api/helper/sessions', { headers: { 'X-PE': '1' } })).json();
+    return JSON.stringify(sessions.filter((s) => ${JSON.stringify(waitingIds.ids)}.includes(s.id)).map((s) => s.status));
+  })()`));
+  assert.deepEqual(starts, ['active', 'active', 'active']);
+  // The waiting student's exam opens by itself.
+  await go(studentUrl);
+  await waitFor('!document.querySelector("#begin-overlay").hidden', 'student page again');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('document.querySelector("#wait-overlay").hidden && document.querySelector("#q-text")?.textContent.length > 0', 'exam running for the student');
+  await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    for (const id of ${JSON.stringify(waitingIds.ids)}) await fetch('/api/helper/sessions/' + id + '/end', { method: 'POST', headers: H, body: '{}' });
+  })()`);
+  step('helper: "Start all" starts every waiting student at the same moment (after confirming who)');
+
   // ---------- teacher ----------
   // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
   // From the start page's Teacher button: login page with demo accounts, guided tour starts there.

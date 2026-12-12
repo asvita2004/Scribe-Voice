@@ -242,6 +242,31 @@ test('sessions are independent: tokens only reach their own answers', async () =
   assert.equal((await student('not-a-real-token-xxxxxxxxxxxx')('GET', '/api/student/state')).status, 401);
 });
 
+test('start all: every waiting student starts at the same moment; running exams are untouched', async () => {
+  const h = await loggedInHelper();
+  const running = await newSession(h);
+  await h('POST', `/api/helper/sessions/${running.id}/start`, {});
+  db.prepare('UPDATE exam_sessions SET started_at = ? WHERE id = ?').run(Date.now() - 60_000, running.id);
+  const before = db.prepare('SELECT started_at FROM exam_sessions WHERE id = ?').get(running.id).started_at;
+  const a = await newSession(h);
+  const b = await newSession(h, { profiles: ['dyslexia'] });
+  const r = await h('POST', '/api/helper/sessions/start-all', {});
+  assert.equal(r.status, 200);
+  assert.ok(r.data.started >= 2);
+  const row = (id) => db.prepare('SELECT status, started_at FROM exam_sessions WHERE id = ?').get(id);
+  assert.equal(row(a.id).status, 'active');
+  assert.equal(row(b.id).status, 'active');
+  assert.equal(row(a.id).started_at, row(b.id).started_at, 'same start time');
+  assert.equal(row(running.id).started_at, before, 'an exam already running keeps its start time');
+  const log = (await h('GET', `/api/helper/sessions/${a.id}/log`)).data.log.map((e) => e.event);
+  assert.ok(log.includes('exam_started'));
+  // The student's screen sees the start.
+  assert.equal((await student(b.token)('GET', '/api/student/status')).data.status, 'active');
+  // Nothing waiting: starts nobody.
+  assert.equal((await h('POST', '/api/helper/sessions/start-all', {})).data.started, 0);
+  assert.equal((await client()('POST', '/api/helper/sessions/start-all', {})).status, 401);
+});
+
 test('timer survives refresh and auto-submits when time runs out', async () => {
   const h = await loggedInHelper();
   const { id, token } = await newSession(h, { durationMin: 1, extraMin: 0 });

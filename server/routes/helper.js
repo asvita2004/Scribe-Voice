@@ -67,6 +67,11 @@ export function createHelperRouter(services) {
     res.json({ url: `/exam.html?t=${encodeURIComponent(s.access_token)}` });
   });
 
+  // Start every waiting student at the same moment.
+  router.post('/sessions/start-all', (req, res) => {
+    res.json({ started: exams.startAll(req.user.schoolId, `helper:${req.user.id}`) });
+  });
+
   router.post('/sessions/:id/:action(start|pause|resume|end)', (req, res) => {
     const s = exams.getById(idParam(req), req.user.schoolId);
     const updated = exams.transition(s, req.params.action, `helper:${req.user.id}`);
