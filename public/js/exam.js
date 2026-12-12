@@ -95,15 +95,23 @@ async function init() {
     // Practice sessions stay relaxed; the test harness can switch it off.
     enabled: data.session.mode !== 'practice' && !localStorage.getItem('pe_test_no_proctor'),
     isRunning: () => S.begun && S.status === 'active',
-    onLock: () => {
+    // While the screen is covered the microphone keeps listening – but only for "Hey, full screen".
+    onLock: (reason) => {
       speaker.cancel();
-      rec?.suspend();
+      const started = reason === 'start';
+      $('#lock-title').textContent = started ? 'Your exam has started' : 'Exam paused';
+      $('#lock-text').textContent = started
+        ? 'Tap anywhere or press any key to open it in full screen. You can also say “Hey, full screen”.'
+        : 'You left the exam screen. Tap here, press any key, or say “Hey, full screen” to go back.';
+      return started
+        ? 'Your exam has started. Tap the screen once, or press any key, to open it. Or say: Hey, full screen.'
+        : 'The exam is paused because you left the full screen. Tap the screen, press any key, or say: Hey, full screen.';
     },
     onUnlock: () => {
       rec?.resume();
       $('#speak-btn').focus();
     },
-    speak: (text) => speaker.speak(text, { lang: 'en-IN' }),
+    speak: (text) => say(text, { lang: 'en-IN', remember: false }),
   });
 
   timer = new ExamTimer({ onTick: renderTimer, onWarning: timeWarning, onExpire: () => pollStatus() });
@@ -545,7 +553,11 @@ function appendAnswer(text) {
 
 function handleSpeech(text, confidence, lang = 'en-IN') {
   resultLang = lang;
-  if (proctor?.locked) return;
+  if (proctor?.locked) {
+    // Covered screen: nothing is written; only "(Hey,) full screen" is acted on.
+    if (/full ?screen/i.test(text)) fullscreenByVoice();
+    return;
+  }
   if (!S.begun || S.status !== 'active') return;
   const { dictation, commands, wakeOnly } = S.parser.split(text);
 
@@ -700,7 +712,21 @@ function commandButton() {
 
 // ---------------------------------------------------------------- commands
 
+/** "Hey, full screen". Browsers usually need one tap or key press for full screen, so say so if it did not work. */
+let lastFullscreenTry = 0;
+async function fullscreenByVoice() {
+  if (Date.now() - lastFullscreenTry < 4000) return;
+  lastFullscreenTry = Date.now();
+  const ok = proctor?.enabled
+    ? await proctor.goFullscreen()
+    : await document.documentElement.requestFullscreen().then(() => true, () => false);
+  if (ok) return;
+  if (proctor?.locked) $('#lock-text').textContent = 'The browser needs one tap: tap anywhere on the screen, or press any key.';
+  say('The browser needs one tap. Tap the screen once, anywhere, or press any key.', { lang: 'en-IN', remember: false });
+}
+
 const ACTIONS = {
+  fullscreen: () => fullscreenByVoice(),
   async readQuestion({ number } = {}) {
     if (number != null) {
       if (number < 1 || number > S.questions.length) return say(msg('noSuchQuestion', { n: number, total: S.questions.length }));

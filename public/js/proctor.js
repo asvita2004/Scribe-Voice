@@ -36,20 +36,22 @@ export function createProctor({ token, report: send, enabled, isRunning, onLock,
     state.locked = true;
     overlay.hidden = false;
     overlay.focus();
-    onLock?.();
+    // The page may word the lock screen itself (and what is said) – e.g. "Your exam has started".
+    const said = onLock?.(reason);
     // 'start' = not in full screen yet when the lock begins: ask for a tap, nothing to log.
     if (reason !== 'start') report(reason === 'fullscreen' ? 'left_fullscreen' : 'left_exam_window');
-    speak?.('The exam is paused because you left the full screen. Press any key, or tap the screen, to go back.');
+    speak?.(said || 'The exam is paused because you left the full screen. Press any key, or tap the screen, to go back.');
   }
 
   async function unlock() {
-    if (!state.locked) return;
+    if (!state.locked) return true;
     const ok = await enterFullscreen();
-    if (!ok) return;
+    if (!ok) return false;
     state.locked = false;
     overlay.hidden = true;
     onUnlock?.();
     report('returned_to_exam');
+    return true;
   }
 
   function blocked(kind, e) {
@@ -106,6 +108,15 @@ export function createProctor({ token, report: send, enabled, isRunning, onLock,
     /** Call from the tap that begins the exam (browsers allow full screen only then). */
     enter() {
       if (!enabled) return Promise.resolve(false);
+      return enterFullscreen();
+    },
+    /**
+     * "Hey, full screen": try to go (back) to full screen. Browsers usually allow full screen only right
+     * after a tap or key press, so this returns false when one is still needed.
+     */
+    async goFullscreen() {
+      if (state.locked) return unlock();
+      if (document.fullscreenElement) return true;
       return enterFullscreen();
     },
     /** Start watching once the exam is running (after microphone permission prompts are out of the way). */

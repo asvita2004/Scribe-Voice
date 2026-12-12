@@ -666,6 +666,17 @@ try {
   await waitFor('!document.querySelector("#begin-overlay").hidden', 'proctored exam page');
   await evaluate(`document.querySelector('#begin-btn').click()`); // a script click: no full screen yet
   await waitFor('!document.querySelector("#lock-overlay").hidden', 'lock screen asks to enter full screen', 8000);
+  assert.equal(await evaluate('document.querySelector("#lock-title").textContent'), 'Your exam has started');
+  assert.match(await evaluate('document.querySelector("#lock-text").textContent'), /Hey, full screen/);
+  // "Hey, full screen" is heard on the covered screen. Without a tap the browser refuses, so the student is told.
+  await waitFor('window.__recs.some((r) => r.running)', 'still listening while covered', 8000);
+  await evaluate(`window.__speak('hey full screen')`);
+  await waitFor('document.querySelector("#lock-text").textContent.includes("needs one tap") || document.querySelector("#lock-overlay").hidden', 'voice full screen tried', 8000);
+  await waitFor('window.__recs.some((r) => r.running)', 'listening again after the hint', 15000);
+  await evaluate(`window.__speak('the answer is photosynthesis')`); // other speech is ignored while covered
+  await sleep(300);
+  assert.equal(await evaluate('document.querySelector("#answer").value.includes("photosynthesis")'), false, 'nothing written while covered');
+  step('student: after the helper starts, the exam asks for full screen – tap, any key, or "Hey, full screen"');
   // A real key press (trusted) returns to full screen.
   for (const type of ['keyDown', 'keyUp']) await page('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await waitFor('document.querySelector("#lock-overlay").hidden && !!document.fullscreenElement', 'back in full screen after a key press', 8000);

@@ -45,6 +45,7 @@ export default {
     { action: 'undo', patterns: ['undo(?: that)?', 'undo last change'] },
     { action: 'readAnswer', patterns: ['read(?: back)?(?: my| the)? answer', 'read back'] },
     { action: 'readLastLine', patterns: ['read(?: the)? last (?:line|sentence)'] },
+    { action: 'fullscreen', patterns: ['(?:go |open |enter |back to )?full ?screen(?: mode)?', 'fullscreen'] },
     { action: 'timeLeft', patterns: ['(?:how much )?time(?: is)? (?:left|remaining)', 'how much time(?: do i have)?', 'time'] },
     { action: 'slower', patterns: ['(?:speak |talk |read )?slower', 'slow down'] },
     { action: 'faster', patterns: ['(?:speak |talk |read )?faster', 'speed up'] },

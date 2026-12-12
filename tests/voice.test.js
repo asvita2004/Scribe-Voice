@@ -85,6 +85,10 @@ test('English commands', () => {
   assert.equal(p('yes').action, 'confirm');
   assert.equal(p('undo').action, 'undo');
   assert.equal(p('list commands').action, 'listCommands');
+  assert.equal(p('full screen').action, 'fullscreen');
+  assert.equal(p('go full screen').action, 'fullscreen');
+  assert.equal(p('fullscreen').action, 'fullscreen');
+  assert.equal(p('full stop').action, 'fullStop'); // not confused with full screen
   assert.equal(p('make me a sandwich'), null);
   assert.equal(p('hindi'), null); // no language switching by voice: language is set by the helper
   assert.equal(p('read question banana'), null);
