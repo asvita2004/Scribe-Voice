@@ -94,7 +94,7 @@ let server, base, db, tmp, cookie = '';
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pesi-import-'));
   db = openDatabase(tmp, { seedDemo: true, demoPassword: 'demo1234', demoPin: '2468' });
-  ({ app: server } = createApp(db, { root: path.resolve('.'), dataDir: tmp, sessionSecret: null, sessionMaxAgeMs: 3600_000, trustProxy: '', loginMaxPerMinute: 1000 }));
+  ({ app: server } = createApp(db, { root: path.resolve('.'), dataDir: tmp, sessionSecret: null, sessionMaxAgeMs: 3600_000, trustProxy: '', loginMaxPerMinute: 1000, requireRegisteredStudent: false }));
   server = await new Promise((r) => {
     const s = server.listen(0, () => r(s));
   });

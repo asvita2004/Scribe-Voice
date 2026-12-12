@@ -11,7 +11,7 @@ let server, base, db, tmp;
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pesi-seal-'));
   db = openDatabase(tmp, { seedDemo: true, demoPassword: 'demo1234', demoPin: '2468' });
-  const { app } = createApp(db, { root: path.resolve('.'), sessionSecret: null, sessionMaxAgeMs: 3600_000, trustProxy: '', loginMaxPerMinute: 1000 });
+  const { app } = createApp(db, { root: path.resolve('.'), sessionSecret: null, sessionMaxAgeMs: 3600_000, trustProxy: '', loginMaxPerMinute: 1000, requireRegisteredStudent: false });
   server = await new Promise((r) => {
     const s = app.listen(0, () => r(s));
   });

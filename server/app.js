@@ -36,6 +36,8 @@ export function createApp(db, config) {
     wispr: createWisprService({ apiKey: config.wisprApiKey, apiUrl: config.wisprApiUrl }),
     verifyPin: createPinVerifier(db),
     faces: createFaceService(db),
+    // New student: the name must match a student on the Students page (default on; tests may turn it off).
+    requireRegisteredStudent: config.requireRegisteredStudent ?? true,
     // Natural voice commands ("Hey, start the exam"): a language model picks the action. Same Sarvam key.
     intent: createIntentService({ apiKey: config.sarvamApiKey || '', fetchImpl: config.intentFetch }),
     // Document reading (OCR) for uploaded question papers uses the same Sarvam key.

@@ -32,7 +32,7 @@ try {
 fs.mkdirSync(tmpRoot, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(tmpRoot, 'run-'));
 const db = openDatabase(path.join(tmp, 'data'));
-const { app } = createApp(db, { root: path.resolve('.'), sessionSecret: null, sessionMaxAgeMs: 3600e3, trustProxy: '', wisprApiKey: '', wisprApiUrl: '', seedDemo: true });
+const { app } = createApp(db, { root: path.resolve('.'), sessionSecret: null, sessionMaxAgeMs: 3600e3, trustProxy: '', wisprApiKey: '', wisprApiUrl: '', seedDemo: true, requireRegisteredStudent: false });
 const server = await new Promise((r) => {
   const s = app.listen(0, () => r(s));
 });

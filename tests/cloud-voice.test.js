@@ -32,6 +32,7 @@ async function start(sarvamApiKey) {
   const dir = fs.mkdtempSync(path.join(tmp, 'db-'));
   const db = openDatabase(dir, { seedDemo: true, demoPassword: 'demo1234', demoPin: '2468' });
   const { app } = createApp(db, {
+    requireRegisteredStudent: false,
     root: path.resolve('.'),
     dataDir: dir,
     sessionSecret: null,

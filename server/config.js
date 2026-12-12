@@ -31,6 +31,8 @@ export const config = {
   wisprApiKey: (env.WISPR_API_KEY || '').trim(),
   wisprApiUrl: (env.WISPR_API_URL || '').trim(),
   // Cloud speech (Sarvam AI). Empty key = browser speech only.
+  // New student: only students registered on the Students page can be set up for an exam.
+  requireRegisteredStudent: env.REQUIRE_REGISTERED_STUDENT !== 'false',
   sarvamApiKey: (env.SARVAM_API_KEY || '').trim(),
   sarvamTtsModel: env.SARVAM_TTS_MODEL || 'bulbul:v3',
   sarvamTtsSpeaker: env.SARVAM_TTS_SPEAKER || 'kavya',

@@ -100,7 +100,7 @@ test('students are registered in advance with consent, and their helper; the exa
   assert.equal(await check({ count: 1, descriptor: faceOf(5) }), 'not_registered');
 });
 
-test('the face check finds the student whatever the capital letters or spaces; the helper is told when there is no photo', async () => {
+test('only registered students can be set up (any capital letters or spaces); the face check finds them', async () => {
   const h = client();
   await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
   const { staff } = (await h('GET', '/api/helper/students')).data;
@@ -108,14 +108,16 @@ test('the face check finds the student whatever the capital letters or spaces; t
   assert.equal((await h('POST', '/api/helper/students', { identifier: 'Roll 777', descriptor: faceOf(7), helperId: helper.id, consent: true })).status, 201);
   const papers = (await h('GET', '/api/helper/papers')).data.papers;
   const paper = papers.find((p) => p.language === 'en-IN').id;
-  const mk = (studentIdentifier) => h('POST', '/api/helper/sessions', { studentIdentifier, profiles: ['dyslexia'], language: 'en-IN', examId: paper, durationMin: 30 });
+  const mk = (studentIdentifier, mode) => h('POST', '/api/helper/sessions', { studentIdentifier, profiles: ['dyslexia'], language: 'en-IN', examId: paper, durationMin: 30, mode });
   const same = (await mk('  roll   777 ')).data.session;
   assert.equal(same.faceRegistered, true, '"roll 777" is the registered "Roll 777"');
-  const other = (await mk('Roll 778')).data.session;
-  assert.equal(other.faceRegistered, false, 'no photo: the helper is told at once');
+  const unknown = await mk('Roll 778');
+  assert.equal(unknown.status, 400, 'a name that is not on the Students page is refused');
+  assert.match(unknown.data.error, /not a registered student/);
+  assert.equal((await mk('Roll 778', 'practice')).status, 400, 'practice too');
   const cards = (await h('GET', '/api/helper/sessions')).data.sessions;
   assert.equal(cards.find((x) => x.id === same.id).faceRegistered, true);
-  assert.equal(cards.find((x) => x.id === other.id).faceRegistered, false);
+  assert.ok(!cards.some((x) => x.studentIdentifier === 'Roll 778'), 'no session was made');
   // Registering again under another spelling updates the same student, not a second one.
   assert.equal((await h('POST', '/api/helper/students', { identifier: 'ROLL 777', descriptor: faceOf(7), helperId: helper.id, consent: true })).status, 201);
   assert.equal((await h('GET', '/api/helper/students')).data.students.filter((s) => s.identifier.toLowerCase() === 'roll 777').length, 1);
@@ -130,6 +132,8 @@ test('the browser is allowed to use the camera (face check) and the microphone o
 test('helper PIN lets a student in after a failed face check, and it is logged', async () => {
   const h = client();
   await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  const helper = (await h('GET', '/api/helper/students')).data.staff.find((x) => x.role === 'helper');
+  assert.equal((await h('POST', '/api/helper/students', { identifier: 'Roll 901', descriptor: faceOf(9), helperId: helper.id, consent: true })).status, 201);
   const papers = (await h('GET', '/api/helper/papers')).data.papers;
   const s = (await h('POST', '/api/helper/sessions', { studentIdentifier: 'Roll 901', profiles: ['dyslexia'], language: 'en-IN', examId: papers.find((p) => p.language === 'en-IN').id, durationMin: 30 })).data.session;
   const open = await h('POST', `/api/helper/sessions/${s.id}/open`, {});

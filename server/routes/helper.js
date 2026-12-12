@@ -49,6 +49,13 @@ export function createHelperRouter(services) {
   });
 
   router.post('/sessions', (req, res) => {
+    // Only students on the Students page (registered in advance, with consent) can be given an exam.
+    const norm = (v) => String(v).trim().replace(/\s+/g, ' ').toLowerCase();
+    const name = typeof req.body?.studentIdentifier === 'string' ? req.body.studentIdentifier.trim().replace(/\s+/g, ' ') : '';
+    if (services.requireRegisteredStudent && name) {
+      const known = services.faces.registeredStudents(req.user.schoolId).some((r) => norm(r.identifier) === norm(name));
+      if (!known) throw badRequest(`"${name}" is not a registered student. Register them on the Students page first, then use the same name or roll number here.`);
+    }
     const s = exams.create(req.user, req.body || {});
     res.status(201).json({ session: { id: s.id, joinCode: s.join_code, status: s.status, faceRegistered: services.faces.studentRegistered(s.student_id) } });
   });

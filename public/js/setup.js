@@ -13,6 +13,13 @@ const err = $('#form-error');
 let papers = [];
 let created = null;
 
+// Only students on the Students page can be set up (the server refuses other names): suggest them while typing.
+api('GET', '/api/helper/students')
+  .then(({ students }) => {
+    $('#registered-list').replaceChildren(...students.map((s) => el('option', { value: s.identifier })));
+  })
+  .catch(() => {});
+
 // Profiles – phase 2 profiles are shown but disabled so helpers know they are coming.
 $('#profiles').replaceChildren(
   ...Object.values(PROFILES).map((p) =>

@@ -40,8 +40,9 @@
 
       <div class="field">
         <label for="student">Student name or ID</label>
-        <input id="student" type="text" maxlength="80" required autocomplete="off" aria-describedby="student-hint">
-        <span id="student-hint" class="hint">Use a roll number or code if you prefer not to store names.</span>
+        <input id="student" type="text" maxlength="80" required autocomplete="off" list="registered-list" aria-describedby="student-hint">
+        <datalist id="registered-list"></datalist>
+        <span id="student-hint" class="hint">Must match a student on the <a href="/register.html">Students</a> page (same name or roll number).</span>
       </div>
 
       <fieldset class="field">

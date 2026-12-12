@@ -20,6 +20,7 @@ before(async () => {
     wisprApiKey: '',
     wisprApiUrl: '',
     loginMaxPerMinute: 1000,
+    requireRegisteredStudent: false, // most tests use made-up roll numbers; tests/face.test.js checks the rule
   });
   await new Promise((r) => (server = app.listen(0, r)));
   base = `http://127.0.0.1:${server.address().port}`;
