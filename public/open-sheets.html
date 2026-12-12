@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open answer sheets – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main class="container" style="max-width:900px">
+    <div class="no-print">
+      <a class="btn btn-ghost" href="/">← Scribe Voice</a>
+      <h1>🔐 Open answer sheets</h1>
+      <p class="muted">Choose the <strong>.svsheets</strong> file and type the password the helper gave you.
+        The file is opened on this device only – nothing is uploaded.</p>
+      <form id="open-form" class="card" novalidate>
+        <div class="field">
+          <label for="sheets-file">Encrypted file (.svsheets)</label>
+          <input id="sheets-file" type="file" accept=".svsheets" required>
+        </div>
+        <div class="field">
+          <label for="sheets-password">Password</label>
+          <input id="sheets-password" type="password" autocomplete="off" required>
+        </div>
+        <div id="open-error" class="alert alert-error" role="alert" hidden></div>
+        <button type="submit" class="btn" id="open-btn">Open</button>
+      </form>
+      <div id="opened" class="row" hidden style="margin:1rem 0">
+        <p id="opened-text" class="alert alert-success" role="status" style="margin:0;flex:1"></p>
+        <button type="button" class="btn" id="print">Download PDF / Print</button>
+      </div>
+    </div>
+    <div id="sheets"></div>
+  </main>
+  <script type="module" src="/js/open-sheets.js"></script>
+</body>
+</html>

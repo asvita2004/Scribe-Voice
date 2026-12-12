@@ -842,6 +842,39 @@ try {
   })()`);
   step('helper: "Start all" starts every waiting student at the same moment (after confirming who)');
 
+  // ---------- encrypted answer sheets ----------
+  await go('/dashboard.html');
+  await waitFor('document.querySelector("#sessions .card")', 'exam room');
+  // Catch the download.
+  await evaluate(`const make = URL.createObjectURL; URL.createObjectURL = (b) => { window.__blob = b; return make(b); }; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__blob.arrayBuffer().then((b) => { window.__download = { name: this.download, bytes: Array.from(new Uint8Array(b)) }; }); }`);
+  await evaluate(`document.querySelector('#encrypt-btn').click()`);
+  await waitFor('document.querySelector("#encrypt-dialog").open && /finished answer sheet/.test(document.querySelector("#encrypt-count").textContent)', 'encrypt dialog counts sheets');
+  await evaluate(`document.querySelector('#encrypt-pass').value = 'exam-hall-42'; document.querySelector('#encrypt-pass2').value = 'exam-hall-4'; document.querySelector('#encrypt-send').click()`);
+  await waitFor('!document.querySelector("#encrypt-error").hidden && /not the same/.test(document.querySelector("#encrypt-error").textContent)', 'passwords must match');
+  await evaluate(`document.querySelector('#encrypt-pass2').value = 'exam-hall-42'; document.querySelector('#encrypt-send').click()`);
+  await waitFor('!document.querySelector("#encrypt-done").hidden && window.__download', 'encrypted and downloaded', 15000);
+  await shot('21b-encrypt-sheets', { width: 1280, height: 900, mobile: false });
+  const dl = JSON.parse(await evaluate('JSON.stringify(window.__download)'));
+  assert.match(dl.name, /^answer-sheets-\d{4}-\d{2}-\d{2}\.svsheets$/);
+  const sheetsFile = path.join(tmp, dl.name);
+  fs.writeFileSync(sheetsFile, Buffer.from(dl.bytes));
+  assert.equal(fs.readFileSync(sheetsFile).includes('Roll 301'), false, 'the file is encrypted');
+  // The receiver opens it with the password (no login needed).
+  await go('/open-sheets.html');
+  const openWith = async (pass) => {
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#sheets-file' });
+    await page('DOM.setFileInputFiles', { nodeId, files: [sheetsFile] });
+    await evaluate(`document.querySelector('#sheets-password').value = ${JSON.stringify(pass)}; document.querySelector('#open-form').requestSubmit()`);
+  };
+  await openWith('wrong-password');
+  await waitFor('/Wrong password/.test(document.querySelector("#open-error").textContent)', 'wrong password refused', 15000);
+  await openWith('exam-hall-42');
+  await waitFor('document.querySelectorAll("#sheets .sheet").length >= 3', 'sheets opened', 15000);
+  assert.ok((await evaluate('document.querySelector("#sheets").textContent')).includes('Roll 301'), 'student answer sheet shown');
+  await shot('21c-open-sheets', { width: 1280, height: 900, mobile: false });
+  step('answer sheets: encrypted with a password in the helper browser, downloaded as one file, opened only with the password');
+
   // ---------- teacher ----------
   // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
   // From the start page's Teacher button: login page with demo accounts, guided tour starts there.

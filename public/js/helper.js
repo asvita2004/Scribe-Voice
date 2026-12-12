@@ -3,6 +3,7 @@ import { api, requireLogin, logout } from './api.js';
 import { $, el, toast, statusChip, profileLabel, languageLabel, formatTime, END_REASONS, unlockAudio, beep, vibrate } from './ui.js';
 import { formatClock } from './timer.js';
 import { createProctor } from './proctor.js';
+import { encryptSheets, MIN_PASSWORD } from './sheetcrypto.js';
 
 const POLL_MS = 3000;
 const user = await requireLogin(['helper']);
@@ -459,6 +460,69 @@ setInterval(() => {
     if (node) node.textContent = formatClock(remainingNow(s));
   }
 }, 1000);
+
+// ---------- Encrypt every finished answer sheet ----------
+// The browser encrypts with the helper's password and downloads one file; nothing readable leaves this computer.
+async function openEncrypt() {
+  $('#encrypt-error').hidden = true;
+  $('#encrypt-done').hidden = true;
+  $('#encrypt-pass').value = '';
+  $('#encrypt-pass2').value = '';
+  $('#encrypt-count').textContent = 'Counting finished answer sheets…';
+  $('#encrypt-dialog').showModal();
+  try {
+    const { sheets } = await api('GET', '/api/helper/sheets');
+    $('#encrypt-count').textContent = sheets.length
+      ? `${sheets.length} finished answer sheet${sheets.length === 1 ? '' : 's'} will be locked with a password on this computer and downloaded as one file.`
+      : 'No finished answer sheets yet – a sheet is ready once the student submits or the exam is ended.';
+  } catch (e) {
+    $('#encrypt-count').textContent = '';
+    encryptError(e.message);
+  }
+  $('#encrypt-pass').focus();
+}
+
+function encryptError(text) {
+  $('#encrypt-error').textContent = text;
+  $('#encrypt-error').hidden = false;
+}
+
+function downloadFile(bytes, name) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => (URL.revokeObjectURL(a.href), a.remove()), 1000);
+}
+
+async function encryptAndDownload() {
+  $('#encrypt-error').hidden = true;
+  $('#encrypt-done').hidden = true;
+  const pass = $('#encrypt-pass').value;
+  if (pass.length < MIN_PASSWORD) return encryptError(`The password must be at least ${MIN_PASSWORD} characters.`);
+  if (pass !== $('#encrypt-pass2').value) return encryptError('The two passwords are not the same.');
+  const btn = $('#encrypt-send');
+  btn.disabled = true;
+  btn.textContent = 'Encrypting…';
+  try {
+    const { sheets } = await api('GET', '/api/helper/sheets');
+    if (!sheets.length) return encryptError('There are no finished answer sheets yet.');
+    const file = await encryptSheets({ school: user.schoolName, createdBy: user.displayName, createdAt: Date.now(), sheets }, pass);
+    const name = `answer-sheets-${new Date().toISOString().slice(0, 10)}.svsheets`;
+    downloadFile(file, name);
+    $('#encrypt-done').textContent = `Encrypted ${sheets.length} answer sheet${sheets.length === 1 ? '' : 's'} into ${name}. Give the password separately – it is not in the file.`;
+    $('#encrypt-done').hidden = false;
+    $('#encrypt-pass').value = '';
+    $('#encrypt-pass2').value = '';
+  } catch (e) {
+    encryptError(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Encrypt & download';
+  }
+}
+
+$('#encrypt-btn').addEventListener('click', openEncrypt);
+$('#encrypt-form').addEventListener('submit', (e) => (e.preventDefault(), encryptAndDownload()));
 
 refresh();
 setInterval(refresh, POLL_MS);

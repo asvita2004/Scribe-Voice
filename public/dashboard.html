@@ -44,6 +44,7 @@
           <option value="all">All sessions</option>
         </select>
         <button type="button" class="btn btn-secondary" id="helper-log-btn">Helper log</button>
+        <button type="button" class="btn btn-secondary" id="encrypt-btn">🔐 Encrypt answer sheets</button>
         <button type="button" class="btn btn-accent" id="start-all" data-start hidden>▶ Start all</button>
         <a class="btn" href="/setup.html">+ New student</a>
       </div>
@@ -83,6 +84,28 @@
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn btn-secondary" data-close>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="encrypt-dialog" aria-labelledby="encrypt-title">
+    <form class="dialog-body" id="encrypt-form" novalidate>
+      <h2 id="encrypt-title">🔐 Encrypt answer sheets</h2>
+      <p class="small" id="encrypt-count">Every finished answer sheet is locked with a password on this computer and downloaded as one file.</p>
+      <div class="field">
+        <label for="encrypt-pass">Password (at least 8 characters)</label>
+        <input id="encrypt-pass" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="field">
+        <label for="encrypt-pass2">Type the password again</label>
+        <input id="encrypt-pass2" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <p class="alert alert-info small">The password is <strong>not</strong> saved or sent anywhere. Send the file however you like, and give the password separately (phone or in person). It opens at <strong>/open-sheets.html</strong>.</p>
+      <div id="encrypt-error" class="alert alert-error" role="alert" hidden></div>
+      <div id="encrypt-done" class="alert alert-success" role="status" hidden></div>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" data-close>Close</button>
+      <button type="submit" form="encrypt-form" class="btn" id="encrypt-send">Encrypt &amp; download</button>
     </div>
   </dialog>
 

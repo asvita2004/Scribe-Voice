@@ -186,7 +186,7 @@ main { padding: 1.5rem 0 3rem; }
 .field { display: grid; gap: 0.35rem; margin-bottom: 1rem; }
 .field label, .field legend { font-weight: 650; }
 .field .hint { color: var(--muted); font-size: 0.9rem; }
-input[type='text'], input[type='password'], input[type='number'], input[type='search'], select, textarea {
+input[type='text'], input[type='password'], input[type='email'], input[type='number'], input[type='search'], select, textarea {
   width: 100%;
   min-height: var(--target);
   padding: 0.6rem 0.8rem;
@@ -653,7 +653,7 @@ main { padding: 2rem 0 3.5rem; }
 /* ---------- Forms ---------- */
 .field { gap: 0.4rem; margin-bottom: 1.1rem; }
 .field label, .field legend { font-size: 0.95rem; font-weight: 650; color: var(--ink); }
-input[type='text'], input[type='password'], input[type='number'], input[type='search'],
+input[type='text'], input[type='password'], input[type='email'], input[type='number'], input[type='search'],
 input[type='datetime-local'], input[type='date'], input[type='time'], select, textarea {
   border: 1px solid #cfd7de; border-radius: var(--radius-sm);
   box-shadow: inset 0 1px 2px rgba(15, 29, 38, 0.04);
@@ -781,3 +781,7 @@ body.f-high-contrast { background: var(--bg); }
 .paper-questions { padding-left: 1.4rem; display: grid; gap: 0.75rem; }
 .paper-q { margin: 0; white-space: pre-wrap; font-weight: 600; }
 .paper-options { margin: 0.3rem 0 0; padding-left: 1.4rem; }
+
+/* Encrypted answer sheets: one sheet per printed page */
+.sheet-page + .sheet-page { margin-top: 1.5rem; }
+@media print { .sheet-page { break-after: page; border: 0; } .sheet-page:last-child { break-after: auto; } }

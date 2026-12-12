@@ -303,6 +303,21 @@ test('helper end locks the exam and releases the sheet', async () => {
   assert.equal((await student(token)('GET', '/api/student/sheet')).status, 200);
 });
 
+test('answer sheets: helper lists every finished sheet (not running exams); login needed', async () => {
+  const h = await loggedInHelper();
+  const { id } = await newSession(h);
+  const running = await newSession(h);
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  await h('POST', `/api/helper/sessions/${running.id}/start`, {});
+  await h('POST', `/api/helper/sessions/${id}/end`, {});
+  const r = await h('GET', '/api/helper/sheets');
+  assert.equal(r.status, 200);
+  const ids = r.data.sheets.map((s) => s.session.id);
+  assert.ok(ids.includes(id), 'ended exam is included');
+  assert.ok(!ids.includes(running.id), 'a running exam is not included (answers not final)');
+  assert.equal((await client()('GET', '/api/helper/sheets')).status, 401, 'login needed');
+});
+
 test('helper removes a student: running exams protected, record kept, device locked out', async () => {
   const h = await loggedInHelper();
   const { id, token, joinCode } = await newSession(h);

@@ -103,5 +103,14 @@ export function createHelperRouter(services) {
     res.json(buildAnswerSheet(services, s));
   });
 
+  // Every finished answer sheet in the school (submitted or ended, including students removed from the
+  // room – their records are kept). The helper's browser encrypts these with a password and downloads the file.
+  router.get('/sheets', (req, res) => {
+    const rows = services.db
+      .prepare("SELECT * FROM exam_sessions WHERE school_id = ? AND status IN ('submitted', 'ended') ORDER BY COALESCE(submitted_at, ended_at), id")
+      .all(req.user.schoolId);
+    res.json({ sheets: rows.map((s) => buildAnswerSheet(services, s)) });
+  });
+
   return router;
 }
