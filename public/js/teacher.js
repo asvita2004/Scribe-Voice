@@ -6,7 +6,7 @@ import { Recognizer, Speaker, recognitionSupported, RECOGNITION_ERRORS } from '.
 
 const user = await requireLogin(['teacher', 'helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
-if (user.role !== 'teacher') $('#nav-room').hidden = false; // helpers (who are also the teachers) and admins
+if (user.role !== 'teacher') for (const a of document.querySelectorAll('#nav-room, .nav-helper')) a.hidden = false; // helpers (who are also the teachers) and admins
 $('#logout').addEventListener('click', logout);
 
 const speaker = new Speaker();
