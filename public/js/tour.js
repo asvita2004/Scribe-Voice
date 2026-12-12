@@ -4,6 +4,7 @@
 import { $ } from './ui.js';
 import { api } from './api.js';
 import { Recognizer, recognitionSupported } from './speech.js';
+import { parseSpokenCode, spellCode } from './spokencode.js';
 
 const TOURS = {
   student: {
@@ -42,8 +43,8 @@ const TOURS = {
       {
         art: '🔑',
         title: 'Join your exam',
-        body: '<p>Type the code your helper gives you. Or your helper can open the exam on this device for you.</p>',
-        say: 'Type the 6 character code your helper gives you, then press Open my exam. Or your helper can open the exam on this device for you.',
+        body: '<p>Say or type the code your helper gives you – say it one letter or number at a time, then <kbd>Hey, open</kbd>. Or your helper can open the exam on this device for you.</p>',
+        say: 'Say the 6 character code your helper gives you, one letter or number at a time. I will read it back. Then say: Hey, open. You can also type it and press Open my exam. Or your helper can open the exam on this device for you.',
         final: 'join',
       },
     ],
@@ -59,11 +60,11 @@ const state = { role: null, i: 0, voice: false };
 // ---------- reading aloud (student tour) ----------
 const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
 let speakGen = 0;
-function speak(text) {
+function speak(text, { force = false } = {}) {
   if (!synth) return;
   const gen = ++speakGen;
   synth.cancel();
-  if (!state.voice || !text) return listen.resume();
+  if ((!state.voice && !force) || !text) return listen.resume();
   const u = new SpeechSynthesisUtterance(text);
   listen.suspend();
   const done = () => gen === speakGen && listen.resume();
@@ -195,6 +196,7 @@ const listen = {
   },
   heard(text) {
     if (state.role !== 'student') return;
+    if (onJoinStep() && heardOnJoin(text)) return;
     const m = text.match(WAKE);
     let command = m ? m[2].trim() : Date.now() < this.expectUntil ? text.trim() : null;
     if (command === null) return; // not for us (no "Hey")
@@ -208,6 +210,50 @@ const listen = {
     understandTour(command).then(runTour);
   },
 };
+
+// ---------- saying the exam code (last step) ----------
+const onJoinStep = () => state.role === 'student' && TOURS.student.steps[state.i]?.final === 'join';
+const code = { pending: null, until: 0 };
+
+/** On the join step: a spoken code is filled in and read back; "Hey, open" (or "yes") then opens the exam. */
+function heardOnJoin(text) {
+  const m = text.match(WAKE);
+  const words = (m ? m[2] : text).trim();
+  if (!words) return false;
+  const found = parseSpokenCode(words);
+  if (found) {
+    $('#code').value = found;
+    code.pending = found;
+    code.until = Date.now() + 20000;
+    codeNote(`Heard the code: ${found}. Say “Hey, open” – or say the code again.`);
+    speak(`I heard ${spellCode(found)}. Say Hey, open, to open your exam. Or say the code again.`, { force: true });
+    return true;
+  }
+  const opening = /\b(open|yes|start|enter|go)\b/i.test(words);
+  if (opening && (m || Date.now() < code.until)) {
+    if (!code.pending && $('#code').value.length < 6) {
+      speak('First say your exam code, one letter or number at a time.', { force: true });
+      return true;
+    }
+    codeNote(`Opening the exam ${$('#code').value}…`);
+    code.pending = null;
+    $('#join-form').requestSubmit();
+    return true;
+  }
+  // Sounds like an attempt at a code (several short words, no "Hey"): ask again.
+  const n = words.split(/\s+/).length;
+  if (!m && n >= 3 && n <= 12) {
+    codeNote(`Heard “${words}” – that is not a 6-character code. Say it again, slowly.`);
+    speak('Sorry, I did not catch the code. Say it again, slowly, one letter or number at a time.', { force: true });
+    return true;
+  }
+  return false; // "Hey, back" and other tour commands still work here
+}
+function codeNote(t) {
+  const n = $('#code-heard');
+  n.hidden = false;
+  n.textContent = t;
+}
 
 function heardNote(t) {
   const n = $('#tour-heard');
@@ -239,7 +285,7 @@ function runTour(action) {
   const lastStep = TOURS.student.steps.length - 1;
   if (action === 'next') {
     if (state.i < lastStep) go('student', state.i + 1);
-    else speak('This is the last step. Type your exam code.');
+    else speak('This is the last step. Say or type your exam code.');
   } else if (action === 'back') {
     if (state.i > 0) go('student', state.i - 1);
   } else if (action === 'skip') go('student', lastStep);
@@ -267,6 +313,12 @@ $('#tour-back').addEventListener('click', () => (state.i === 0 ? (history.pushSt
 $('#tour-skip').addEventListener('click', () => go(state.role, TOURS[state.role].steps.length - 1));
 $('#tour-voice').addEventListener('click', () => setVoice(!state.voice));
 $('#tour-listen').addEventListener('click', () => (listen.on ? listen.stop() : listen.start()));
+$('#code-say').hidden = !recognitionSupported;
+$('#code-say').addEventListener('click', () => {
+  listen.start();
+  speak('Say your code, one letter or number at a time.', { force: true });
+  codeNote('Listening… say the code, one letter or number at a time.');
+});
 document.addEventListener('keydown', (e) => {
   if ($('#tour-view').hidden || e.target.closest('input, textarea, select')) return;
   if (e.key === 'ArrowRight' && !$('#tour-next').hidden) go(state.role, state.i + 1);

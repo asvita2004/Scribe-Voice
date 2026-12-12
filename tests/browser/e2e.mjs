@@ -255,6 +255,18 @@ try {
   await evaluate(`document.querySelector('#tour-skip').click()`);
   await waitFor('!document.querySelector("#join-form").hidden', 'last step: join the exam');
   assert.equal(await evaluate('document.activeElement.id'), 'code', 'focus goes to the exam code');
+  // Say the code: it is filled in and read back; "Hey, open" then tries to open the exam.
+  await tourSay('my code is Q N seven J K two');
+  await waitFor('document.querySelector("#code").value === "QN7JK2"', 'spoken code filled in');
+  assert.match(await evaluate('document.querySelector("#code-heard").textContent'), /QN7JK2/);
+  await tourSay('hello there how are you'); // not a code: asked to say it again, code kept
+  await waitFor('/not a 6-character code/.test(document.querySelector("#code-heard").textContent)', 'asked again');
+  assert.equal(await evaluate('document.querySelector("#code").value'), 'QN7JK2');
+  await tourSay('hey open');
+  await waitFor('!document.querySelector("#join-error").hidden', 'unknown code: error shown');
+  assert.equal(await evaluate('location.pathname'), '/');
+  await evaluate(`document.querySelector('#code').value = ''; document.querySelector('#code-heard').hidden = true; document.querySelector('#join-error').hidden = true`);
+  step('join by voice: the code is said, read back letter by letter, then "Hey, open"');
   await shot('01b-tour-student-join');
   // Teachers and helpers: log in, then a guided tour on the real page.
   const switchLinks = await evaluate(`[...document.querySelectorAll('#tour-switch a')].map((a) => a.getAttribute('href'))`);

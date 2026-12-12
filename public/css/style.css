@@ -771,3 +771,5 @@ body.f-high-contrast { background: var(--bg); }
   .topbar nav::-webkit-scrollbar { display: none; }
   .topbar nav a, .topbar nav button { white-space: nowrap; flex: none; }
 }
+#code-say { margin-bottom: 0.75rem; }
+#code-heard { margin: 0 0 0.75rem; }

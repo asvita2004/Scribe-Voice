@@ -71,8 +71,10 @@
             <label for="code">Exam code</label>
             <input id="code" name="code" type="text" class="code-input" inputmode="text" autocomplete="off"
                    autocapitalize="characters" maxlength="8" required aria-describedby="code-hint">
-            <span id="code-hint" class="hint">Your helper gives you a 6-character code, for example K7M2QX.</span>
+            <span id="code-hint" class="hint">Your helper gives you a 6-character code, for example K7M2QX. You can also say it: one letter or number at a time.</span>
           </div>
+          <button type="button" class="btn btn-secondary btn-block" id="code-say" hidden>🎤 Say the code</button>
+          <p class="tour-heard small" id="code-heard" aria-live="polite" hidden></p>
           <button class="btn btn-lg btn-block" type="submit">Open my exam</button>
         </form>
 
