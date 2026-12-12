@@ -17,6 +17,17 @@ export const EVENTS = Object.freeze([
   'opened_on_device',
   'helper_pin_failed',
   'session_removed',
+  // Proctoring: the exam screen must stay in full screen until the student submits.
+  'left_fullscreen',
+  'left_exam_window',
+  'returned_to_exam',
+  'blocked_action',
+  // Face checks during the exam (the live camera compared with the registered photo).
+  'face_verified',
+  'face_mismatch',
+  'face_missing',
+  'multiple_faces',
+  'face_not_registered', 'face_override',
 ]);
 
 export function createIntegrityService(db) {

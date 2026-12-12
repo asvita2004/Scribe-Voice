@@ -33,7 +33,7 @@ export function createStudentRouter(services) {
 
   router.get('/state', (req, res) => {
     const s = req.examSession;
-    res.json({ ...exams.details(s), answers: answers.forSession(s.id), help: assists.status(s.id), cloudVoice: voice.status(), naturalCommands: Boolean(intent?.enabled) });
+    res.json({ ...exams.details(s), answers: answers.forSession(s.id), help: assists.status(s.id), cloudVoice: voice.status(), naturalCommands: Boolean(intent?.enabled), faceRegistered: services.faces.studentRegistered(s.student_id) });
   });
 
   // Cloud speech for the exam page (only when SARVAM_API_KEY is set). Limits keep one device from running up costs.
@@ -60,6 +60,34 @@ export function createStudentRouter(services) {
     });
     res.json(out);
   }));
+
+  // Proctoring reports from the exam page (full screen left, window switched, returned, blocked copy/paste).
+  const proctorLimiter = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `proctor:${req.examSession.id}` });
+  const PROCTOR_EVENTS = ['left_fullscreen', 'left_exam_window', 'returned_to_exam', 'blocked_action'];
+  router.post('/proctor', proctorLimiter, (req, res) => {
+    const s = req.examSession;
+    const event = String(req.body?.event || '');
+    if (!PROCTOR_EVENTS.includes(event)) throw badRequest('Unknown proctoring event.');
+    if (s.status !== 'active') return res.json({ ok: true, ignored: true });
+    const kind = typeof req.body?.kind === 'string' ? req.body.kind.slice(0, 20) : undefined;
+    integrity.log(s.id, event, kind ? { kind } : null, 'student');
+    res.json({ ok: true });
+  });
+
+  // Face check from the exam page: the live camera compared with the student's registered photo.
+  // Only changes are logged (a problem, or the face matching again), not every check.
+  const FACE_EVENTS = { match: 'face_verified', mismatch: 'face_mismatch', no_face: 'face_missing', multiple: 'multiple_faces', not_registered: 'face_not_registered' };
+  const lastFace = services.db.prepare(`SELECT event FROM integrity_logs WHERE session_id = ? AND event IN ('face_verified', 'face_mismatch', 'face_missing', 'multiple_faces', 'face_not_registered') ORDER BY id DESC LIMIT 1`);
+  const faceLimiter = rateLimit({ windowMs: 60_000, max: 20, keyFn: (req) => `face:${req.examSession.id}` });
+  router.post('/face', faceLimiter, (req, res) => {
+    const s = req.examSession;
+    if (!['ready', 'active', 'paused'].includes(s.status)) return res.json({ result: 'closed' });
+    const count = Number(req.body?.count) || 0;
+    const result = services.faces.checkStudent(s.student_id, { count, descriptor: count === 1 ? req.body?.descriptor : null });
+    const event = FACE_EVENTS[result];
+    if (lastFace.get(s.id)?.event !== event) integrity.log(s.id, event, count > 1 ? { faces: count } : null, 'system');
+    res.json({ result });
+  });
 
   router.post('/voice/stt', voiceLimiter, express.raw({ type: ['audio/*'], limit: '2mb' }), asyncHandler(async (req, res) => {
     voiceOpen(req);
@@ -103,11 +131,16 @@ export function createStudentRouter(services) {
     asyncHandler(async (req, res) => {
       const s = req.examSession;
       const action = req.body?.action;
-      if (!['start', 'pause', 'resume', 'end'].includes(action)) throw badRequest('Unknown action.');
+      if (!['start', 'pause', 'resume', 'end', 'face_override'].includes(action)) throw badRequest('Unknown action.');
       const helperId = await verifyPin(s.school_id, req.body?.pin);
       if (!helperId) {
         integrity.log(s.id, 'helper_pin_failed', { action }, 'student');
         throw new HttpError(403, 'Incorrect PIN.');
+      }
+      if (action === 'face_override') {
+        // The helper checked the student in person (e.g. new glasses, poor light) and lets them in.
+        integrity.log(s.id, 'face_override', null, `helper:${helperId}`);
+        return res.json({ ok: true });
       }
       const updated = exams.transition(s, action, `helper:${helperId}`);
       res.json({ status: updated.status });

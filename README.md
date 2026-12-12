@@ -37,7 +37,7 @@ One helper supervises the whole room.
 | Integrity log of every session event and every answer edit (with previous text) | ✅ |
 | Teacher paper builder: create, dictate, preview aloud, publish, duplicate | ✅ |
 | Profiles: **Visual**, **Dyslexia / learning**, **Motor** | ✅ (phase 1) |
-| Profiles: Intellectual (Simple mode), Hearing | 🕒 phase 2 (shown as "planned", architecture ready) |
+| Profiles: Intellectual (Simple mode), Hearing | ✅ Simple mode with picture buttons; captions and screen flashes |
 | Wispr Flow "Smart mode" | ⚙️ optional, off by default, never used for graded answers (see below) |
 
 ---
@@ -167,22 +167,63 @@ How English commands work during a Tamil (or Hindi, Bengali…) answer:
 
 ---
 
-## The three profiles (phase 1)
+## The five conditions
 
-One voice engine; each profile is a preset of feature flags (`public/js/profiles.js`). A student can have more than
+One voice engine; each condition is a preset of feature flags (`public/js/profiles.js`). A student can have more than
 one condition – the presets are merged.
 
-| | Visual (blind / low vision) | Dyslexia / learning | Motor (hand injury / missing limb) |
-|---|---|---|---|
-| Question read aloud | Automatically | On tap, with word highlighting | On request |
-| Speaking | One huge speak button | Speak button | **Hands-free**: always listening for "Hey" |
-| Editing | Full voice | Voice **and touch/keyboard** | Full voice |
-| Display | Large text, optional high contrast | Lexend font, extra spacing, cream background | Large buttons, auto-scroll |
-| Timer warnings | Spoken + vibration | Spoken + on screen | Spoken + vibration |
+| | Visual (blind / low vision) | Dyslexia / learning | Motor (hand injury / missing limb) | Intellectual (Simple mode) | Hearing (deaf / hard of hearing) |
+|---|---|---|---|---|---|
+| Question read aloud | Automatically | On tap, with word highlighting | On request | Automatically, more slowly | On request; always shown as text |
+| Speaking | One huge speak button | Speak button | **Hands-free**: always listening for "Hey" | Huge speak button | Voice **or typing** |
+| Buttons | All, large | All | All, large | **Four picture buttons**: Next, Hear again, Help, Finish | All |
+| Display | Large text, high contrast | Lexend font, extra spacing, cream background | Large buttons, auto-scroll | Very large text, extra controls hidden | **Large captions** of everything the app says |
+| Alerts and timer | Spoken + vibration | Spoken + on screen | Spoken + vibration | Spoken, simple instructions | **Screen flash + vibration** |
 
 These settings are applied automatically from the chosen condition(s) – the helper only picks the condition. "Create practice session" makes a session whose answer sheet is marked PRACTICE.
 
 ---
+
+## Proctoring (full-screen lock)
+
+In an exam (not a practice session) the exam page **stays in full screen until the student submits**:
+
+* Full screen starts with the tap that begins the exam. In Chrome and Edge the **Esc key is captured**, so it does not leave full screen.
+* **Copy, paste, the right-click menu** and common shortcuts (print, save, view source, developer tools) are blocked.
+* If the student is forced out anyway (Alt+Tab, the Windows key, a phone's home button), the exam is **covered at once** with “Exam paused – press any key or tap to go back”, also spoken aloud. Voice input is ignored until they return.
+* Every exit and return is **written to the integrity log**, and the helper’s dashboard shows **“⚠ Out of full screen”** on that student’s card, plus a count of how often it happened.
+* Full screen closes automatically when the exam is submitted.
+
+**What a website cannot do:** stop Alt+Tab or the Windows key entirely. For a full lockdown, run the exam in **kiosk mode**: on the “Session ready” screen, open *Lock this laptop to the exam* and download the **kiosk launcher** for Windows (it opens the exam in Chrome or Edge kiosk mode; Alt+F4 leaves it after the exam). On Android, use **App pinning**.
+
+## Face recognition (students)
+
+So that the right student writes the exam, each student's face is registered **at least a week before** and checked on the day.
+
+* **Register students** (*Students* page): name or roll number, a photo file, their **helper**, and a tick that a **parent or guardian agreed**. Without consent nothing is saved.
+* **Before the exam opens** the camera compares the live face with the registered photo. Only a match shows *Tap to begin*. If it does not match, the student is told to check with the helper, who can try again or – after checking in person – let them in with the helper PIN (logged as a face override).
+* **During the exam** a small camera preview sits in the corner. The face is checked at the start and **every 30 seconds**. If it is a different person, no one, or more than one face, the student is told, it is **logged**, and the helper's dashboard shows a warning on that card. The exam is not stopped – the helper decides.
+
+**Privacy:** recognition runs **in the browser** ([face-api](https://github.com/vladmandic/face-api), MIT). Photos never leave the device and are never stored – only a “face fingerprint” of 128 numbers is sent to the server. A match means a distance below 0.5 (in tests: same person 0.04, different person 0.62). A registered face can be deleted at any time from the *Students* page. Schools should follow the DPDP Act 2023 for children’s data (verifiable parent consent).
+
+## Helper lock (exam room)
+
+The helper is also the teacher: they upload the question paper, register students and run the exam room.
+
+* While any student is writing, the helper's **Exam room is locked to full screen**. The menu and other pages are hidden, and closing or reloading the tab asks first.
+* If the helper leaves full screen or switches window, the room is covered (“Exams are running – press any key to go back”) and the exit is **written to the helper log** (*Helper log* button).
+* The room **unlocks by itself** when every student has submitted (or been ended).
+* The helper log also records logins, wrong passwords and logouts.
+
+## Locked papers (board exams)
+
+In a board exam nobody may see the question paper before the exam. The board locks the paper; the school opens it at exam time on *Question papers → New paper*.
+
+**The board locks the paper.** On the board page (/board.html – demo: any staff login), the board uploads the paper. It is **locked in the browser** (AES-GCM, 256-bit key) and only the locked file is uploaded, so schools can load it early but cannot read it – and neither can the server. The key is shown as a **QR code** (with its text underneath) to print and put inside the sealed envelope.
+
+**1. 📷 QR code.** At exam time the helper opens the envelope, presses **QR code** and holds the QR in front of the camera (or types its text). The paper unlocks on the device and is read into questions, just like an uploaded PDF.
+
+**2. 🔐 Encrypted file with scheduled release.** On the board page, set the **release time** (exam start) and, optionally, tick **release the key online**. Download the **encrypted package** (.svpaper) and send it to schools before the exam – it cannot be read. In the school, press **Encrypted file**: before the release time it shows *“Locked. Opens in …”* and refuses, even with the QR code (the **server's clock** decides, not the laptop's). At the release time a logged-in helper unlocks it with the key from the board's key server, or offline with the QR code from the envelope. Every key request (refused or released) is logged. In this demo our server plays the board's key server; in real use the board would run it and manage the keys.
 
 ## Exam integrity – design rules
 

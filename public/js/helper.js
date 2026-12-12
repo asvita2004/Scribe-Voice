@@ -2,11 +2,11 @@
 import { api, requireLogin, logout } from './api.js';
 import { $, el, toast, statusChip, profileLabel, languageLabel, formatTime, END_REASONS, unlockAudio, beep, vibrate } from './ui.js';
 import { formatClock } from './timer.js';
+import { createProctor } from './proctor.js';
 
 const POLL_MS = 3000;
 const user = await requireLogin(['helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
-if (user.role === 'admin') $('#nav-papers').hidden = false;
 $('#logout').addEventListener('click', logout);
 
 let sessions = [];
@@ -79,6 +79,12 @@ async function act(s, action) {
 
 async function openOnThisDevice(s, startFirst) {
   try {
+    // Handing this laptop to the student: the exam page has its own lock.
+    if (roomLock.armed) {
+      reportRoom('opened_exam_here', s.studentIdentifier);
+      roomLock.armed = false;
+      await proctor.release();
+    }
     if (startFirst && s.status === 'ready') await api('POST', `/api/helper/sessions/${s.id}/start`, {});
     const { url } = await api('POST', `/api/helper/sessions/${s.id}/open`, {});
     location.assign(url);
@@ -150,12 +156,25 @@ const EVENT_TEXT = {
   opened_on_device: (d) => (d?.via === 'join_code' ? 'Opened on student device (join code)' : 'Opened on helper device'),
   helper_pin_failed: (d) => `Wrong helper PIN entered (${d?.action})`,
   session_removed: 'Removed from the exam room',
+  left_fullscreen: '⚠ Left full screen',
+  left_exam_window: '⚠ Switched to another window',
+  returned_to_exam: 'Returned to the exam screen',
+  blocked_action: (d) => `Blocked: ${d?.kind || 'shortcut'}`,
+  face_verified: 'Face matched the registered photo',
+  face_mismatch: '⚠ Face did not match the registered photo',
+  face_missing: '⚠ No face seen by the camera',
+  multiple_faces: (d) => `⚠ ${d?.faces || 'Several'} faces seen by the camera`,
+  face_not_registered: 'No registered photo for this student',
+  face_override: 'Helper let the student in after a failed face check (PIN)',
 };
 function describe(e) {
   const t = EVENT_TEXT[e.event];
   const text = typeof t === 'function' ? t(e.detail) : t || e.event;
   return e.actor.startsWith('helper') ? `${text} · by helper` : text;
 }
+
+// Face check results that need the helper's attention.
+const FACE_PROBLEMS = { face_mismatch: 'Face does not match', face_missing: 'No face seen', multiple_faces: 'More than one face' };
 
 // ---------- Rendering ----------
 function remainingNow(s) {
@@ -171,7 +190,7 @@ function card(s) {
   if (help) actions.push(el('button', { class: 'btn btn-danger btn-sm', onclick: () => acknowledge(s) }, "I'm coming"));
   if (s.status === 'ready') {
     actions.push(el('button', { class: 'btn btn-sm', onclick: () => openOnThisDevice(s, true) }, 'Start on this device'));
-    actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: () => act(s, 'start') }, 'Start (student device)'));
+    actions.push(el('button', { class: 'btn btn-secondary btn-sm', 'data-start': '', onclick: () => act(s, 'start') }, 'Start (student device)'));
   }
   if (s.status === 'active') actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: () => act(s, 'pause') }, 'Pause'));
   if (s.status === 'paused') actions.push(el('button', { class: 'btn btn-sm', onclick: () => act(s, 'resume') }, 'Resume'));
@@ -193,7 +212,15 @@ function card(s) {
       el(
         'div',
         { class: 'session-head-right' },
-        el('div', { class: 'session-meta', style: 'justify-content:flex-end' }, help ? el('span', { class: 'chip chip-help' }, 'Needs help') : null, statusChip(s.status)),
+        el(
+          'div',
+          { class: 'session-meta', style: 'justify-content:flex-end' },
+          help ? el('span', { class: 'chip chip-help' }, 'Needs help') : null,
+          s.proctor?.away ? el('span', { class: 'chip chip-help' }, '⚠ Out of full screen') : null,
+          FACE_PROBLEMS[s.proctor?.face] ? el('span', { class: 'chip chip-help' }, `⚠ ${FACE_PROBLEMS[s.proctor.face]}`) : null,
+          !s.proctor?.away && s.proctor?.exits ? el('span', { class: 'chip', title: 'Times the student left the exam screen' }, `Left screen ×${s.proctor.exits}`) : null,
+          statusChip(s.status),
+        ),
         el('button', { type: 'button', class: 'remove-btn', 'aria-label': `Remove ${s.studentIdentifier}`, title: 'Remove student', onclick: () => removeSession(s) }, '×'),
       ),
     ),
@@ -238,20 +265,25 @@ function render() {
   $('#summary').textContent = `${running} in progress · ${waiting} waiting · ${done} finished`;
 
   const needHelp = sessions.filter((s) => s.helpPendingSince);
+  // The banner is rebuilt on every refresh: one line per student, help requests first.
   const banner = $('#help-banner');
-  if (needHelp.length) {
-    banner.replaceChildren(
-      ...needHelp.map((s) =>
-        el(
-          'div',
-          { class: 'row' },
-          el('strong', {}, `🔔 ${s.studentIdentifier} needs help (since ${formatTime(s.helpPendingSince)})`),
-          el('button', { class: 'btn btn-sm', onclick: () => acknowledge(s) }, "I'm coming"),
-        ),
-      ),
-    );
-    banner.hidden = false;
-  } else banner.hidden = true;
+  const lines = needHelp.map((s) =>
+    el(
+      'div',
+      { class: 'row' },
+      el('strong', {}, `🔔 ${s.studentIdentifier} needs help (since ${formatTime(s.helpPendingSince)})`),
+      el('button', { class: 'btn btn-sm', onclick: () => acknowledge(s) }, "I'm coming"),
+    ),
+  );
+  for (const s of sessions) {
+    // Proctoring: out of the exam screen right now, or the camera does not see the registered student.
+    const issues = [];
+    if (s.proctor?.away) issues.push(`left the exam screen at ${formatTime(s.proctor.leftAt)}`);
+    if (FACE_PROBLEMS[s.proctor?.face]) issues.push(FACE_PROBLEMS[s.proctor.face].toLowerCase());
+    if (issues.length) lines.push(el('div', { class: 'row' }, el('strong', {}, `⚠ ${s.studentIdentifier}: ${issues.join(' · ')} – please check`)));
+  }
+  banner.replaceChildren(...lines);
+  banner.hidden = !lines.length;
 
   for (const s of needHelp) {
     const key = `${s.id}:${s.helpPendingSince}`;
@@ -265,6 +297,89 @@ function render() {
   if (!needHelp.length) document.title = 'Exam room – Scribe Voice';
 }
 
+// ---------- Exam-room lock: full screen until every student has submitted ----------
+const reportRoom = (event, kind) => api('POST', '/api/helper/proctor', { event, kind }).catch(() => {});
+const examsRunning = () => sessions.some((s) => ['active', 'paused'].includes(s.status));
+const roomLock = { armed: false };
+const proctor = createProctor({
+  report: reportRoom,
+  enabled: !localStorage.getItem('pe_test_no_proctor'), // the automated tests switch it off (headless Chrome)
+  isRunning: () => roomLock.armed,
+});
+
+function updateRoomLock() {
+  if (!proctor.enabled) return;
+  const running = examsRunning();
+  if (running && !roomLock.armed) {
+    roomLock.armed = true;
+    reportRoom('room_locked');
+    proctor.arm(); // asks for a tap if the screen is not in full screen yet
+  } else if (!running && roomLock.armed) {
+    roomLock.armed = false;
+    proctor.release();
+    reportRoom('room_unlocked');
+    toast('Every student has submitted. The exam room is unlocked.');
+  }
+  document.body.classList.toggle('room-locked', roomLock.armed);
+  $('#room-lock-note').hidden = !roomLock.armed;
+}
+
+// While locked, other pages cannot be opened and the tab cannot be closed or reloaded without a warning.
+document.addEventListener(
+  'click',
+  (e) => {
+    const a = e.target.closest?.('a[href]');
+    if (!roomLock.armed || !a) return;
+    e.preventDefault();
+    toast('The exam room is locked until every student has submitted.', { error: true });
+    reportRoom('blocked_action', 'navigate');
+  },
+  true,
+);
+window.addEventListener('beforeunload', (e) => {
+  if (!roomLock.armed) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
+// A tap on Start (a real user action) is the moment to enter full screen.
+document.addEventListener(
+  'click',
+  (e) => {
+    if (proctor.enabled && !document.fullscreenElement && e.target.closest?.('[data-start]')) proctor.enter();
+  },
+  true,
+);
+
+// Helper log: logins, logouts and every exit from the locked exam room.
+const HELPER_LOG = {
+  logged_in: 'Logged in',
+  logged_out: 'Logged out',
+  login_failed: '⚠ Wrong password',
+  room_locked: '🔒 Exam room locked (students writing)',
+  room_unlocked: 'Exam room unlocked (everyone submitted)',
+  left_fullscreen: '⚠ Left full screen',
+  left_exam_window: '⚠ Left the exam room window',
+  returned_to_exam: 'Returned to the exam room',
+  blocked_action: (d) => `Blocked: ${d?.kind || 'shortcut'}`,
+  opened_exam_here: (d) => `Opened ${d?.kind || 'a student'}'s exam on this laptop`,
+  student_registered: (d) => `Registered ${d?.identifier || 'a student'}`,
+  student_face_deleted: (d) => `Deleted the face of ${d?.identifier || 'a student'}`,
+};
+$('#helper-log-btn').addEventListener('click', async () => {
+  const { activity } = await api('GET', '/api/helper/activity');
+  $('#log-title').textContent = 'Helper log';
+  $('#log-list').replaceChildren(
+    ...(activity.length
+      ? activity.map((a) => {
+          const t = HELPER_LOG[a.event];
+          return el('li', {}, el('span', { class: 'muted' }, `${formatTime(a.at)} · ${a.by || ''} · `), typeof t === 'function' ? t(a.detail) : t || a.event);
+        })
+      : [el('li', {}, 'Nothing yet.')]),
+  );
+  $('#log-dialog').showModal();
+});
+
 async function refresh() {
   try {
     const data = await api('GET', `/api/helper/sessions?scope=${$('#scope').value}`);
@@ -273,6 +388,7 @@ async function refresh() {
     sessions = data.sessions.map((s) => ({ ...s, _fetchedAt: now }));
     $('#load-error').hidden = true;
     render();
+    updateRoomLock();
   } catch (e) {
     if (e.status === 401) return location.replace('/login.html?next=/dashboard.html');
     $('#load-error').textContent = `Could not refresh: ${e.message}`;

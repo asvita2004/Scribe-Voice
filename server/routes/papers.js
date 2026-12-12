@@ -10,7 +10,7 @@ import { LANGUAGE_CODES } from '../../public/js/languages.js';
 export function createPaperRouter(services) {
   const { papers, wispr, importOptions } = services;
   const router = express.Router();
-  router.use(requireStaff('teacher'));
+  router.use(requireStaff('teacher', 'helper'));
 
   const id = (req) => integer(req.params.id, { name: 'Paper id', min: 1, max: Number.MAX_SAFE_INTEGER });
 
@@ -41,6 +41,32 @@ export function createPaperRouter(services) {
       res.json({ ...parsed, method, notes });
     }),
   );
+  // Encrypted package: its release time, and the key (online release) once the time has come.
+  router.get('/locked/:id/info', (req, res) => res.json({ ...papers.lockedInfo(id(req)), serverNow: Date.now() }));
+  const keyLimiter = rateLimit({ windowMs: 60_000, max: 20, keyFn: (req) => `key:${req.user.id}` });
+  router.post('/locked/:id/key', keyLimiter, (req, res) => {
+    try {
+      const out = papers.releaseKey(id(req));
+      services.faces.logStaff(req.user.schoolId, req.user.id, 'paper_key_released', { paper: out.id });
+      res.json(out);
+    } catch (e) {
+      if (e.code === 'not_yet') {
+        services.faces.logStaff(req.user.schoolId, req.user.id, 'paper_key_refused', { paper: id(req), reason: 'too early' });
+        return res.status(423).json({ error: e.message, code: e.code, releaseAt: e.releaseAt, serverNow: Date.now() });
+      }
+      throw e;
+    }
+  });
+
+  // The government's locked paper (encrypted). It is unlocked in the browser with the QR key from the envelope.
+  router.get('/locked/:id/file', (req, res) => {
+    const l = papers.lockedFile(id(req));
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('X-File-Name', encodeURIComponent(l.file_name));
+    res.set('X-Title', encodeURIComponent(l.title));
+    res.set('X-Language', l.language);
+    res.send(l.ciphertext);
+  });
   router.post('/', (req, res) => res.status(201).json({ paper: papers.create(req.user, req.body || {}) }));
   router.get('/:id', (req, res) => res.json({ paper: papers.get(id(req), req.user.schoolId) }));
   router.put('/:id', (req, res) => res.json({ paper: papers.update(id(req), req.user, req.body || {}) }));

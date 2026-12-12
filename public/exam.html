@@ -22,6 +22,8 @@
   <div id="banner" class="alert exam-banner" role="status" hidden></div>
 
   <main class="exam-main" id="main">
+    <!-- Hearing profile: everything the app says, as large captions. -->
+    <p class="caption-bar" id="caption-bar" aria-live="polite" hidden></p>
     <section class="card question-card" aria-labelledby="q-label">
       <h1 class="q-label" id="q-label">Question</h1>
       <p class="q-text" id="q-text"></p>
@@ -38,6 +40,7 @@
       <div class="interim" id="interim" aria-hidden="true"></div>
       <div class="row">
         <span class="save-state" id="save-state" aria-live="polite"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="mode-switch" hidden></button>
         <span class="spacer"></span>
         <span class="small muted" id="assistant-says" aria-hidden="true"></span>
       </div>
@@ -51,6 +54,13 @@
     </div>
 
     <nav aria-label="Exam controls">
+      <!-- Simple mode (intellectual disability): four big picture buttons. -->
+      <div class="simple-bar" id="simple-bar">
+        <button type="button" class="simple-btn" data-action="nextQuestion"><span class="simple-icon" aria-hidden="true">➡️</span>Next</button>
+        <button type="button" class="simple-btn" data-action="readQuestion"><span class="simple-icon" aria-hidden="true">🔊</span>Hear again</button>
+        <button type="button" class="simple-btn" data-action="help"><span class="simple-icon" aria-hidden="true">🙋</span>Help</button>
+        <button type="button" class="simple-btn" data-action="submit"><span class="simple-icon" aria-hidden="true">✅</span>Finish</button>
+      </div>
       <h2 class="controls-group-title" id="group-questions">Questions</h2>
       <div class="controls">
         <button type="button" class="btn btn-secondary" data-action="prevQuestion">← Previous</button>
@@ -72,7 +82,7 @@
       </div>
     </nav>
 
-    <details class="card">
+    <details class="card commands">
       <summary><strong id="commands-title">Voice commands</strong></summary>
       <p class="small muted" id="commands-help">Say "Hey" first, then the command in English. If it is not understood, say "Hey", wait for the beep, then say the command.</p>
       <ul id="command-help" class="small"></ul>
@@ -107,6 +117,54 @@
       <h1 id="pause-title">Exam paused</h1>
       <p class="muted" id="pause-text">The helper has paused the exam. The timer is stopped.</p>
       <button type="button" class="btn btn-secondary" data-helper-open>Helper controls</button>
+    </div>
+  </div>
+
+  <!-- Shown when the student leaves full screen during the exam (proctoring). -->
+  <!-- Hearing profile: the student chooses how to answer when the exam starts. -->
+  <div class="overlay" id="mode-overlay" hidden>
+    <div class="panel" role="dialog" aria-labelledby="mode-title">
+      <h1 id="mode-title">How do you want to answer?</h1>
+      <p class="muted">Click a button, or say <strong>“Hey, type”</strong> or <strong>“Hey, speak”</strong>. You can change this later during the exam.</p>
+      <div class="mode-choices">
+        <button type="button" class="mode-btn" id="mode-type"><span class="mode-icon" aria-hidden="true">⌨️</span>Type<small>with the keyboard</small></button>
+        <button type="button" class="mode-btn" id="mode-speak"><span class="mode-icon" aria-hidden="true">🎤</span>Speak<small>with voice commands</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Face check: a small camera preview while the exam runs (only for students with a registered photo). -->
+  <div class="face-watch" id="face-watch" hidden aria-hidden="true">
+    <video id="face-cam" muted playsinline></video>
+    <p id="face-note"></p>
+  </div>
+
+  <div class="screen-flash" id="screen-flash" aria-hidden="true"></div>
+
+  <!-- Face check before the exam opens: the live camera must match the registered photo. -->
+  <div class="overlay" id="face-gate" hidden>
+    <div class="panel" role="dialog" aria-labelledby="gate-title" aria-describedby="gate-status">
+      <h1 id="gate-title">Face check</h1>
+      <video id="gate-cam" class="gate-cam" muted playsinline aria-hidden="true"></video>
+      <p id="gate-status" class="gate-status" role="status" aria-live="assertive">Starting the camera…</p>
+      <button type="button" class="btn btn-lg" id="gate-retry" hidden>Try again</button>
+      <form id="gate-helper" class="gate-helper" hidden>
+        <label for="gate-pin">Helper: checked the student in person? Enter your PIN to let them in.</label>
+        <div class="row">
+          <input id="gate-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+          <button type="submit" class="btn btn-secondary">Let in</button>
+        </div>
+        <p id="gate-pin-error" class="alert alert-error" role="alert" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <div class="overlay lock-overlay" id="lock-overlay" hidden tabindex="-1">
+    <div class="panel" role="alertdialog" aria-labelledby="lock-title" aria-describedby="lock-text">
+      <h1 id="lock-title">Exam paused</h1>
+      <p id="lock-text">You left the exam screen. Press any key, or tap here, to go back to full screen.</p>
+      <p class="muted small">The exam must stay in full screen until you submit. This has been noted for your helper.</p>
+      <button type="button" class="btn btn-lg" id="lock-return">Return to full screen</button>
     </div>
   </div>
 

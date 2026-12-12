@@ -136,9 +136,9 @@ const SETUP = [
   },
 ];
 
-// ---------------------------------------------------------------- login (first stop of the teacher / helper tour)
+// ---------------------------------------------------------------- login (first stop of the helper tour)
 const nextPage = params.get('next') || '';
-const loginRole = /teacher\.html/.test(nextPage) ? 'teacher' : 'helper';
+const loginRole = 'helper'; // the helper is also the teacher
 const demoValue = (cls) => document.querySelector(`#demo-${loginRole} .${cls}`)?.textContent.trim() || '';
 const LOGIN = [
   {
@@ -175,7 +175,7 @@ const LOGIN = [
   {
     el: '#login-form button[type=submit]',
     title: 'Log in',
-    text: `Click Log in. The tour continues on the ${loginRole === 'teacher' ? 'Question papers' : 'Exam room'} page.`,
+    text: `Click Log in. The tour continues on the ${/teacher\.html/.test(nextPage) ? 'Question papers' : 'Exam room'} page.`,
   },
 ];
 
@@ -185,7 +185,7 @@ const TOURS = {
     ready: () => until(() => !document.querySelector('#demo-hint')?.hidden, 2000),
     finishLabel: 'Log in',
     onFinish: () => document.querySelector('#login-form')?.requestSubmit(), // same as clicking the spotlighted Log in button
-    auto: /tour=1/.test(nextPage), // only when coming from the start page's Teacher / Helper button
+    auto: /tour=1/.test(nextPage), // only when coming from the start page's Helper button
     noButton: true,
   },
   '/teacher.html': {

@@ -2,7 +2,6 @@
 // Students only see what students need (no staff login); anyone can switch to another role's tour.
 // The student tour is read aloud (browser voice), because many students using this app cannot see the screen.
 import { $ } from './ui.js';
-import { startTour } from './coachmarks.js';
 import { api } from './api.js';
 import { Recognizer, recognitionSupported } from './speech.js';
 
@@ -51,8 +50,8 @@ const TOURS = {
   },
 };
 
-// Teachers and helpers get a guided tour on the real pages after logging in (see pagetours.js).
-const STAFF = { teacher: { label: 'Teacher', page: '/teacher.html' }, helper: { label: 'Helper', page: '/dashboard.html' } };
+// Helpers (who are also the teachers) log in, then get a guided tour on the real pages (see pagetours.js).
+const STAFF = { helper: { label: 'Helper', page: '/dashboard.html' } };
 const staffTour = (role) => `/login.html?next=${encodeURIComponent(`${STAFF[role].page}?tour=1`)}`;
 
 const state = { role: null, i: 0, voice: false };
@@ -98,7 +97,6 @@ function showRoles() {
   listen.stop();
   $('#role-view').hidden = false;
   $('#tour-view').hidden = true;
-  $('#staff-link').hidden = false;
   document.title = 'Scribe Voice – speak and write your exam';
 }
 
@@ -108,8 +106,6 @@ function render({ focus = true } = {}) {
   const last = state.i === tour.steps.length - 1;
   $('#role-view').hidden = true;
   $('#tour-view').hidden = false;
-  // Students never need the staff login.
-  $('#staff-link').hidden = state.role === 'student';
   $('#tour-role').textContent = `${tour.label} tour`;
   $('#tour-progress').textContent = `Step ${state.i + 1} of ${tour.steps.length}`;
   $('#tour-dots').replaceChildren(
@@ -143,29 +139,6 @@ function render({ focus = true } = {}) {
   document.title = `${tour.label} tour – Scribe Voice`;
   if (focus) (step.final === 'join' ? $('#code') : $('#tour-title')).focus();
   speak(currentSay());
-}
-
-/** Teachers and helpers: the guided tour begins here, on the "Staff login" link at the top right. */
-function staffStart(role) {
-  const link = $('#staff-link');
-  link.hidden = false;
-  link.href = staffTour(role); // clicking the link itself also continues the tour
-  startTour(
-    [
-      {
-        el: '#staff-link',
-        title: `${STAFF[role].label}s log in here`,
-        text: 'Staff login is always here, at the top right. Click it (or Continue) to log in. The demo username and password are shown on the next page – no sign-up needed.',
-      },
-    ],
-    {
-      finishLabel: 'Continue to login',
-      onFinish: () => location.assign(staffTour(role)),
-      onEnd: (finished) => {
-        if (!finished) link.href = '/login.html';
-      },
-    },
-  );
 }
 
 function go(role, i = 0, { push = true } = {}) {
@@ -281,7 +254,7 @@ function runTour(action) {
 for (const b of document.querySelectorAll('.role-btn')) {
   b.addEventListener('click', () => {
     // A blind student taps "Student": the tour starts reading aloud straight away (the tap allows sound).
-    if (STAFF[b.dataset.role]) return staffStart(b.dataset.role); // tour starts at "Staff login", then the login page
+    if (STAFF[b.dataset.role]) return location.assign(staffTour(b.dataset.role)); // helper: login page, then the guided tour
     if (b.dataset.role === 'student') {
       setVoice(true);
       listen.start(); // "Hey, next" works from the first step (the tap allows the microphone prompt)
@@ -300,7 +273,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' && state.i > 0) go(state.role, state.i - 1);
 });
 
-// Back/forward buttons and links like /#teacher or /#helper-3.
+// Back/forward buttons and links like /#student-3.
 function fromHash() {
   const m = location.hash.match(/^#(student)(?:-(\d+))?$/);
   if (m) go(m[1], (Number(m[2]) || 1) - 1, { push: false });

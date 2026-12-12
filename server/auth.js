@@ -7,6 +7,7 @@ import { rateLimit } from './middleware/rateLimit.js';
 // Constant-time-ish failure: compare against a dummy hash when the user does not exist.
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
+/** Logged-in staff only (optionally limited to some roles; an admin may do everything). */
 export function requireStaff(...roles) {
   return (req, res, next) => {
     const user = req.session?.user;
@@ -19,7 +20,7 @@ export function requireStaff(...roles) {
   };
 }
 
-export function createAuthRouter(db, { loginMaxPerMinute = 10 } = {}) {
+export function createAuthRouter(db, { loginMaxPerMinute = 10, faces } = {}) {
   const router = express.Router();
   const findUser = db.prepare(
     `SELECT h.*, s.name AS school_name FROM helpers h JOIN schools s ON s.id = h.school_id WHERE h.username = ?`,
@@ -35,7 +36,10 @@ export function createAuthRouter(db, { loginMaxPerMinute = 10 } = {}) {
       if (!password) throw new HttpError(400, 'Password is required.');
       const row = findUser.get(username);
       const ok = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
-      if (!row || !ok) throw new HttpError(401, 'Incorrect username or password.');
+      if (!row || !ok) {
+        if (row) faces?.logStaff(row.school_id, row.id, 'login_failed');
+        throw new HttpError(401, 'Incorrect username or password.');
+      }
       const user = {
         id: row.id,
         schoolId: row.school_id,
@@ -48,12 +52,15 @@ export function createAuthRouter(db, { loginMaxPerMinute = 10 } = {}) {
       req.session.regenerate((err) => {
         if (err) return res.status(500).json({ error: 'Could not start a session.' });
         req.session.user = user;
+        faces?.logStaff(user.schoolId, user.id, 'logged_in');
         res.json({ user });
       });
     }),
   );
 
   router.post('/logout', (req, res) => {
+    const u = req.session?.user;
+    if (u) faces?.logStaff(u.schoolId, u.id, 'logged_out');
     req.session.destroy(() => {
       res.clearCookie('pe.sid');
       res.json({ ok: true });

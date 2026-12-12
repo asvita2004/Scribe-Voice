@@ -46,7 +46,11 @@ export function createExamService(db, integrity) {
       `SELECT s.*, st.identifier AS student_identifier, e.title AS exam_title, h.display_name AS helper_name,
          (SELECT COUNT(*) FROM examination_questions WHERE exam_id = s.exam_id) AS question_count,
          (SELECT COUNT(*) FROM student_answers WHERE session_id = s.id AND length(trim(text)) > 0) AS answered_count,
-         (SELECT MIN(requested_at) FROM assistance_requests WHERE session_id = s.id AND acknowledged_at IS NULL) AS help_pending_since
+         (SELECT MIN(requested_at) FROM assistance_requests WHERE session_id = s.id AND acknowledged_at IS NULL) AS help_pending_since,
+         (SELECT COUNT(*) FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window')) AS proctor_exits,
+         (SELECT event FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window', 'returned_to_exam') ORDER BY id DESC LIMIT 1) AS proctor_last,
+         (SELECT MAX(created_at) FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window')) AS proctor_left_at,
+         (SELECT event FROM integrity_logs WHERE session_id = s.id AND event IN ('face_verified', 'face_mismatch', 'face_missing', 'multiple_faces', 'face_not_registered') ORDER BY id DESC LIMIT 1) AS face_last
        FROM exam_sessions s
        JOIN students st ON st.id = s.student_id
        JOIN examinations e ON e.id = s.exam_id
@@ -282,6 +286,14 @@ export function createExamService(db, integrity) {
         questionCount: s.question_count,
         answeredCount: s.answered_count,
         helpPendingSince: s.help_pending_since,
+        // Out of the exam screen right now (only matters while the exam runs).
+        proctor: {
+          exits: s.proctor_exits || 0,
+          away: s.status === 'active' && (s.proctor_last === 'left_fullscreen' || s.proctor_last === 'left_exam_window'),
+          leftAt: s.proctor_left_at || null,
+          // Latest face check while the exam runs: face_mismatch / face_missing / multiple_faces are problems.
+          face: s.status === 'active' ? s.face_last || null : null,
+        },
         endReason: s.end_reason,
         createdAt: s.created_at,
       };

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exam board – lock a paper – Scribe Voice</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="/board.html">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></svg></span>
+        <span class="brand-name">Scribe Voice<small>Exam board</small></span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/dashboard.html">Exam room</a>
+        <a href="/setup.html">New student</a>
+        <a href="/register.html">Students</a>
+        <a href="/teacher.html">Question papers</a>
+        <a href="/board.html" aria-current="page">Lock board paper</a>
+        <button type="button" id="logout">Log out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container" style="max-width:900px">
+    <div class="page-head no-print">
+      <div>
+        <h1>Lock a question paper</h1>
+        <p>For the exam board. Upload the paper: it is locked on this computer, and you get a QR key. Print the QR key and put it inside the sealed packet. Schools can load the locked paper early, but nobody can open it until the QR key is scanned in the exam hall.</p>
+        <p class="small muted">Demo: in real use only the exam board would have this page.</p>
+      </div>
+    </div>
+
+    <form id="lock-form" class="card no-print" novalidate>
+      <div id="lock-error" class="alert alert-error" role="alert" tabindex="-1" hidden></div>
+      <div class="grid grid-2">
+        <div class="field">
+          <label for="lock-title">Name of the paper</label>
+          <input id="lock-title" type="text" maxlength="150" placeholder="e.g. SSLC Science – March 2027">
+        </div>
+        <div class="field">
+          <label for="lock-subject">Subject (optional)</label>
+          <input id="lock-subject" type="text" maxlength="80">
+        </div>
+        <div class="field">
+          <label for="lock-language">Language of the paper</label>
+          <select id="lock-language"></select>
+        </div>
+        <div class="field">
+          <label for="lock-file">Question paper (PDF or Word)</label>
+          <input id="lock-file" type="file" accept="application/pdf,.pdf,.docx,.txt">
+        </div>
+        <div class="field">
+          <label for="lock-release">Release time (exam start)</label>
+          <input id="lock-release" type="datetime-local">
+          <span class="hint">Before this time the paper cannot be opened.</span>
+        </div>
+        <div class="field">
+          <span class="label-like">Key at exam time</span>
+          <label class="radio"><input type="checkbox" id="lock-online"> <span>Also release the key <strong>online</strong> at this time (kept by the board's key server until then). The QR code in the envelope always works too.</span></label>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-lg">🔒 Lock the paper and make the QR key</button>
+    </form>
+
+    <section id="qr-card" class="card qr-card" hidden tabindex="-1">
+      <h2>QR key: <span id="qr-title"></span></h2>
+      <p id="qr-release" class="small"></p>
+      <div id="qr-image" class="qr-image"></div>
+      <p class="small">Key text (if the camera cannot read the QR):</p>
+      <p class="qr-key" id="qr-key"></p>
+      <p class="no-print"><strong>Send the encrypted package</strong> to the schools before the exam (email, pen drive or download) – it cannot be read without the key. <strong>Print this page and put it inside the sealed envelope.</strong></p>
+      <div class="row no-print">
+        <button type="button" class="btn" id="qr-print">🖨 Print the QR key</button>
+        <button type="button" class="btn btn-secondary" id="pkg-download">⬇ Download the encrypted package</button>
+        <button type="button" class="btn btn-secondary" id="qr-another">Lock another paper</button>
+      </div>
+    </section>
+
+    <h2 class="no-print">Locked papers</h2>
+    <div id="locked-list" class="no-print"></div>
+  </main>
+
+  <script src="/vendor/qrcode.js"></script>
+  <script type="module" src="/js/board.js"></script>
+</body>
+</html>

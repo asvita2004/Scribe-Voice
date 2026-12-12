@@ -6,7 +6,7 @@ export function securityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   // Microphone is allowed for this origin only; nothing else is needed.
-  res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -14,10 +14,10 @@ export function securityHeaders(req, res, next) {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", // inline style attributes only; scripts stay strict
       "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data:",
+      "img-src 'self' data: blob:",
       "connect-src 'self'",
       "media-src 'self' data: blob:",
-      "frame-ancestors 'none'",
+      "frame-src 'self' blob:; frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
     ].join('; '),

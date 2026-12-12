@@ -2,8 +2,9 @@
 // Helpers can never change a student's answers – there is deliberately no route for that.
 import express from 'express';
 import { requireStaff } from '../auth.js';
-import { badRequest, conflict, integer } from '../util.js';
+import { badRequest, conflict, integer, text } from '../util.js';
 import { buildAnswerSheet } from './sheet.js';
+import { rateLimit } from '../middleware/rateLimit.js';
 
 export function createHelperRouter(services) {
   const { exams, assists, papers } = services;
@@ -11,6 +12,32 @@ export function createHelperRouter(services) {
   router.use(requireStaff('helper'));
 
   const idParam = (req) => integer(req.params.id, { name: 'Session id', min: 1, max: Number.MAX_SAFE_INTEGER });
+
+  // Students registered in advance (face fingerprint with consent, plus their helper).
+  router.get('/students', (req, res) => {
+    res.json({ students: services.faces.registeredStudents(req.user.schoolId), staff: services.faces.staffList(req.user.schoolId) });
+  });
+  router.post('/students', (req, res) => {
+    const identifier = text(req.body?.identifier, { name: 'Student name or ID', max: 60 });
+    const id = services.faces.registerStudent(req.user, { identifier, descriptor: req.body?.descriptor, consent: req.body?.consent, helperId: req.body?.helperId });
+    res.status(201).json({ id });
+  });
+  router.delete('/students/:id/face', (req, res) => {
+    services.faces.removeStudentFace(req.user, integer(req.params.id, { name: 'Student id', min: 1, max: Number.MAX_SAFE_INTEGER }));
+    res.json({ ok: true });
+  });
+  router.get('/activity', (req, res) => res.json({ activity: services.faces.activity(req.user.schoolId, 200) }));
+
+  // The helper's screen is locked to full screen while students are writing: exits and returns are logged.
+  const HELPER_EVENTS = ['room_locked', 'room_unlocked', 'left_fullscreen', 'left_exam_window', 'returned_to_exam', 'blocked_action', 'opened_exam_here'];
+  const proctorLimiter = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `hp:${req.user.id}` });
+  router.post('/proctor', proctorLimiter, (req, res) => {
+    const event = req.body?.event;
+    if (!HELPER_EVENTS.includes(event)) throw badRequest('Unknown event.');
+    const kind = typeof req.body?.kind === 'string' ? req.body.kind.slice(0, 40) : null;
+    services.faces.logStaff(req.user.schoolId, req.user.id, event, kind ? { kind } : null);
+    res.json({ ok: true });
+  });
 
   router.get('/papers', (req, res) => {
     res.json({ papers: papers.list(req.user.schoolId, { publishedOnly: true }) });

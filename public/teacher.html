@@ -19,6 +19,7 @@
       <nav aria-label="Main">
         <a href="/dashboard.html" id="nav-room" hidden>Exam room</a>
         <a href="/teacher.html" aria-current="page">Question papers</a>
+        <a href="/board.html">Lock board paper</a>
         <button type="button" id="logout">Log out</button>
       </nav>
     </div>
@@ -80,9 +81,16 @@
             <button type="button" class="btn btn-secondary" id="import-btn">📄 Upload paper</button>
             <input id="import-file" type="file" accept=".docx,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.txt" hidden>
             <button type="button" class="btn btn-secondary" id="open-builder">🧱 Question builder</button>
+            <button type="button" class="btn btn-secondary" id="qr-btn">📷 QR code</button>
+            <button type="button" class="btn btn-secondary" id="pkg-btn">🔐 Encrypted file</button>
+            <input id="pkg-file" type="file" accept=".svpaper" hidden>
           </div>
           <p class="small muted">Upload a Word file, PDF or a photo of the paper: questions, options and marks are picked out
-            automatically – check each one before saving. Or use the question builder to set up the questions step by step.</p>
+            automatically – check each one before saving. Or use the question builder to set up the questions step by step.
+            Board exam? Scan the <strong>QR code</strong> from the government's sealed envelope, or open the <strong>encrypted file</strong>
+            the board sent before the exam: it opens only at the exam time.
+            <a href="/board.html">Exam board? Lock a paper here →</a></p>
+          <p id="qr-pdf" class="small" hidden></p>
           <div class="field field-inline">
             <label for="import-keep">If the paper has two languages, keep</label>
             <select id="import-keep">
@@ -146,6 +154,43 @@
     </form>
   </dialog>
 
+  <!-- QR code from the sealed envelope: unlocks the government's PDF question paper. -->
+  <dialog id="qr-dialog" aria-labelledby="qr-title">
+    <div class="dialog-body">
+      <h2 id="qr-title">Scan the QR code</h2>
+      <p class="muted">Hold the QR code from the sealed envelope in front of the camera.</p>
+      <video id="qr-cam" class="qr-cam" muted playsinline aria-hidden="true"></video>
+      <p id="qr-status" role="status">Starting the camera…</p>
+      <details class="qr-manual">
+        <summary>Camera not working? Type the key instead</summary>
+        <label for="qr-text">Key text (printed under the QR code)</label>
+        <textarea id="qr-text" rows="2" spellcheck="false" autocomplete="off"></textarea>
+        <button type="button" class="btn btn-secondary btn-sm" id="qr-use-text">Unlock with this key</button>
+      </details>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="qr-cancel">Cancel</button>
+    </div>
+  </dialog>
+
+  <!-- Encrypted package from the board: opens only at the release time (online key or the envelope's QR code). -->
+  <dialog id="pkg-dialog" aria-labelledby="pkg-title">
+    <div class="dialog-body">
+      <h2 id="pkg-title">🔐 Encrypted question paper</h2>
+      <p id="pkg-info"></p>
+      <p id="pkg-countdown" class="pkg-countdown" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" class="btn" id="pkg-online">🔓 Unlock now (key from the board)</button>
+        <button type="button" class="btn btn-secondary" id="pkg-qr">📷 Use the QR code from the envelope</button>
+      </div>
+      <p id="pkg-status" role="status"></p>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="pkg-cancel">Cancel</button>
+    </div>
+  </dialog>
+
+  <script src="/vendor/jsqr.js"></script>
   <script type="module" src="/js/teacher.js"></script>
   <script type="module" src="/js/pagetours.js"></script>
   <script type="module" src="/js/keybanner.js"></script>

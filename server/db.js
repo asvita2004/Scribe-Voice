@@ -151,6 +151,59 @@ const MIGRATIONS = [
   ALTER TABLE examination_questions ADD COLUMN options TEXT;
   UPDATE examination_questions SET type = 'short' WHERE marks IS NOT NULL AND marks <= 3;
   `,
+  // v4 – face registration (only a 128-number face fingerprint, never a photo), each student's assigned
+  // helper and teacher, and a log of staff activity.
+  `
+  ALTER TABLE students ADD COLUMN helper_id INTEGER REFERENCES helpers(id);
+  ALTER TABLE students ADD COLUMN teacher_id INTEGER REFERENCES helpers(id);
+  CREATE TABLE face_profiles (
+    id            INTEGER PRIMARY KEY,
+    person_type   TEXT NOT NULL CHECK (person_type IN ('student', 'staff')),
+    person_id     INTEGER NOT NULL,
+    descriptor    TEXT NOT NULL,
+    consent       INTEGER NOT NULL DEFAULT 0,
+    registered_by INTEGER REFERENCES helpers(id),
+    created_at    INTEGER NOT NULL,
+    UNIQUE (person_type, person_id)
+  );
+  CREATE TABLE staff_activity (
+    id         INTEGER PRIMARY KEY,
+    school_id  INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+    helper_id  INTEGER REFERENCES helpers(id),
+    event      TEXT NOT NULL,
+    detail     TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_staff_activity ON staff_activity(school_id, id);
+  `,
+  // v5 – sealed papers. A sealed paper has no questions until the seal is opened in the exam hall: the
+  // helper scans the printed paper, or scans the board's QR key that unlocks a locked (encrypted) file.
+  // locked_papers holds only the encrypted file; the key exists only in the QR code inside the packet.
+  `
+  CREATE TABLE locked_papers (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    subject    TEXT NOT NULL DEFAULT '',
+    language   TEXT NOT NULL,
+    file_name  TEXT NOT NULL,
+    ciphertext BLOB NOT NULL,
+    size       INTEGER NOT NULL,
+    created_by INTEGER REFERENCES helpers(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  ALTER TABLE examinations ADD COLUMN seal TEXT CHECK (seal IN ('scan', 'qr'));
+  ALTER TABLE examinations ADD COLUMN locked_paper_id INTEGER REFERENCES locked_papers(id);
+  ALTER TABLE examinations ADD COLUMN seal_opened_at INTEGER;
+  ALTER TABLE examinations ADD COLUMN seal_opened_by INTEGER REFERENCES helpers(id);
+  ALTER TABLE examinations ADD COLUMN released_at INTEGER;
+  ALTER TABLE examinations ADD COLUMN released_by INTEGER REFERENCES helpers(id);
+  `,
+  // v6 – scheduled release. The board can leave the key with its key server, which hands it out only at
+  // the release time and only to a logged-in helper. (The QR key in the sealed envelope stays the offline way.)
+  `
+  ALTER TABLE locked_papers ADD COLUMN release_at INTEGER;
+  ALTER TABLE locked_papers ADD COLUMN release_key TEXT;
+  `,
 ];
 
 export function openDatabase(dataDir, { seedDemo = true, demoPassword = 'demo1234', demoPin = '2468' } = {}) {

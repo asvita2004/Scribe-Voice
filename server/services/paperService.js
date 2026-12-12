@@ -1,6 +1,7 @@
-// Question papers built by teachers.
+// Question papers built by teachers (helpers), and the board's locked papers (opened with a QR key, or the
+// key released online at the exam time).
 import { LANGUAGE_CODES } from '../../public/js/languages.js';
-import { badRequest, conflict, notFound, text, integer, oneOf } from '../util.js';
+import { badRequest, conflict, notFound, text, integer, oneOf, HttpError } from '../util.js';
 import { questionFromRow } from './questionFormat.js';
 
 export function createPaperService(db) {
@@ -24,6 +25,11 @@ export function createPaperService(db) {
     addQuestion: db.prepare('INSERT INTO examination_questions (exam_id, position, text, marks, type, options) VALUES (?, ?, ?, ?, ?, ?)'),
     sessionCount: db.prepare('SELECT COUNT(*) AS n FROM exam_sessions WHERE exam_id = ?'),
     delete: db.prepare('DELETE FROM examinations WHERE id = ?'),
+    addLocked: db.prepare(
+      'INSERT INTO locked_papers (title, subject, language, file_name, ciphertext, size, created_by, created_at, release_at, release_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ),
+    listLocked: db.prepare('SELECT id, title, subject, language, file_name, size, created_at, release_at, release_key IS NOT NULL AS key_online FROM locked_papers ORDER BY id DESC'),
+    getLocked: db.prepare('SELECT * FROM locked_papers WHERE id = ?'),
   };
 
   function validate(body) {
@@ -32,14 +38,17 @@ export function createPaperService(db) {
     const language = oneOf(body.language, LANGUAGE_CODES, 'Paper language');
     const durationMin = integer(body.durationMin, { name: 'Duration (minutes)', min: 1, max: 600 });
     const instructions = text(body.instructions, { name: 'Instructions', max: 2000, required: false, multiline: true });
-    if (!Array.isArray(body.questions)) throw badRequest('Questions are missing.');
-    if (body.questions.length > 100) throw badRequest('A paper can have at most 100 questions.');
-    const questions = body.questions.map((qq, i) => ({
+    return { title, subject, language, durationMin, instructions, questions: checkQuestions(body.questions) };
+  }
+
+  function checkQuestions(list) {
+    if (!Array.isArray(list)) throw badRequest('Questions are missing.');
+    if (list.length > 100) throw badRequest('A paper can have at most 100 questions.');
+    return list.map((qq, i) => ({
       text: text(qq?.text, { name: `Question ${i + 1}`, max: 3000, multiline: true }),
       marks: qq?.marks === '' || qq?.marks == null ? null : integer(qq.marks, { name: `Marks for question ${i + 1}`, min: 0, max: 1000 }),
       ...questionType(qq, i),
     }));
-    return { title, subject, language, durationMin, instructions, questions };
   }
 
   function questionType(qq, i) {
@@ -136,6 +145,52 @@ export function createPaperService(db) {
       })();
       return full(q.get.get(newId));
     },
+    // ---------- locked papers from the board (only the encrypted file is stored; the key is in the QR) ----------
+    createLocked(user, { title, subject, language, fileName, releaseAt, releaseKey }, file) {
+      const t = text(title, { name: 'Title', max: 150 });
+      const sub = text(subject, { name: 'Subject', max: 80, required: false });
+      const lang = oneOf(language, LANGUAGE_CODES, 'Paper language');
+      const name = text(fileName || 'paper.pdf', { name: 'File name', max: 200 });
+      if (!Buffer.isBuffer(file) || file.length < 29) throw badRequest('The locked file is missing.');
+      const at = releaseAt ? Number(releaseAt) : null;
+      if (at != null && (!Number.isFinite(at) || at < 1e12)) throw badRequest('The release time is not valid.');
+      // The key for the online release ("key.iv", base64url), kept until the release time.
+      const key = releaseKey ? String(releaseKey) : null;
+      if (key && !/^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{16}$/.test(key)) throw badRequest('The release key is not valid.');
+      if (key && !at) throw badRequest('Choose the release time for the online key.');
+      const id = q.addLocked.run(t, sub, lang, name, file, file.length, user.id, Date.now(), at, key).lastInsertRowid;
+      return { id, title: t, language: lang, releaseAt: at, keyOnline: Boolean(key) };
+    },
+    listLocked: () =>
+      q.listLocked.all().map((l) => ({ id: l.id, title: l.title, subject: l.subject, language: l.language, fileName: l.file_name, size: l.size, createdAt: l.created_at, releaseAt: l.release_at, keyOnline: Boolean(l.key_online) })),
+    /**
+     * Scheduled release: the key server hands out the key only at the release time (by the server's clock,
+     * not the laptop's), and only to a logged-in staff member. Before that: "opens at …".
+     */
+    releaseKey(id, now = Date.now()) {
+      const l = q.getLocked.get(id);
+      if (!l) throw notFound('This question paper was not found.');
+      if (l.release_at && now < l.release_at) {
+        const err = new HttpError(423, 'This question paper is not released yet.');
+        err.code = 'not_yet';
+        err.releaseAt = l.release_at;
+        throw err;
+      }
+      if (!l.release_key) throw notFound('This paper opens only with the QR key from the sealed envelope.');
+      const [key, iv] = l.release_key.split('.');
+      return { id: l.id, key, iv, releaseAt: l.release_at };
+    },
+    lockedInfo(id) {
+      const l = q.getLocked.get(id);
+      if (!l) throw notFound('This question paper was not found.');
+      return { id: l.id, title: l.title, language: l.language, releaseAt: l.release_at, keyOnline: Boolean(l.release_key) };
+    },
+    lockedFile(id) {
+      const l = q.getLocked.get(id);
+      if (!l) throw notFound('Locked paper not found.');
+      return l;
+    },
+
     remove(id, user) {
       const exam = owned(id, user.schoolId);
       if (q.sessionCount.get(exam.id).n > 0) throw conflict('This paper has exam records and cannot be deleted.');

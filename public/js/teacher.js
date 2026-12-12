@@ -4,9 +4,9 @@ import { $, el, toast, showError, languageLabel, formatDateTime } from './ui.js'
 import { LANGUAGES, optionLabel } from './languages.js';
 import { Recognizer, Speaker, recognitionSupported, RECOGNITION_ERRORS } from './speech.js';
 
-const user = await requireLogin(['teacher']);
+const user = await requireLogin(['teacher', 'helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
-if (user.role === 'admin') $('#nav-room').hidden = false;
+if (user.role !== 'teacher') $('#nav-room').hidden = false; // helpers (who are also the teachers) and admins
 $('#logout').addEventListener('click', logout);
 
 const speaker = new Speaker();
@@ -323,12 +323,16 @@ $('#import-btn').addEventListener('click', () => $('#import-file').click());
 $('#import-file').addEventListener('change', async () => {
   const file = $('#import-file').files[0];
   $('#import-file').value = '';
-  if (!file) return;
+  if (file) await importFile(file, file.name);
+});
+
+/** Read a paper file (upload, or the PDF unlocked with a QR code) into questions on this page. */
+async function importFile(file, fileName, { title } = {}) {
   const status = $('#import-status');
   status.hidden = false;
   status.className = 'alert alert-info';
-  const scan = /\.(png|jpe?g|tiff?|pdf)$/i.test(file.name) || file.type.startsWith('image/');
-  status.textContent = `Reading "${file.name}"…${scan ? ' (a scan or photo can take up to a minute)' : ''}`;
+  const scan = /\.(png|jpe?g|tiff?|pdf)$/i.test(fileName) || file.type.startsWith('image/');
+  status.textContent = `Reading "${fileName}"…${scan ? ' (a scan or photo can take up to a minute)' : ''}`;
   $('#import-btn').disabled = true;
   try {
     const lang = $('#language').value;
@@ -336,7 +340,7 @@ $('#import-file').addEventListener('change', async () => {
     const keep = keepSel === 'auto' ? (lang === 'en-IN' ? 'en' : 'native') : keepSel;
     const res = await fetch(`/api/papers/import?language=${encodeURIComponent(lang)}&keep=${keep}`, {
       method: 'POST',
-      headers: { 'X-PE': '1', 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+      headers: { 'X-PE': '1', 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(fileName) },
       body: file,
       credentials: 'same-origin',
     });
@@ -344,7 +348,7 @@ $('#import-file').addEventListener('change', async () => {
     if (!res.ok) throw new Error(data.error || `Upload failed (${res.status}).`);
     if (!data.questions.length) throw new Error(data.warnings?.[0] || 'No questions were found in this file.');
     addQuestions(data.questions);
-    if (!$('#title').value.trim()) $('#title').value = file.name.replace(/\.[^.]+$/, '').slice(0, 150);
+    if (!$('#title').value.trim()) $('#title').value = (title || fileName.replace(/\.[^.]+$/, '')).slice(0, 150);
     const mcq = data.questions.filter((q) => q.type === 'mcq').length;
     const kept = keep === 'both' ? 'both' : keep === 'en' ? 'English' : "the paper's language";
     const notes = [
@@ -361,6 +365,194 @@ $('#import-file').addEventListener('change', async () => {
     status.textContent = e.message;
   } finally {
     $('#import-btn').disabled = false;
+  }
+}
+
+// ---------- Add questions: QR code or encrypted package from the government ----------
+// The paper is locked by the board. It is opened only at the release time (by the server's clock) and only
+// by a logged-in helper, with either:
+//   • the QR code from the sealed envelope (works without the board's key server), or
+//   • the key released online by the board's key server at the release time.
+// The unlocked PDF is then read exactly like an uploaded paper.
+const qr = { stream: null, timer: null, busy: false };
+let pkgOpen = null; // the encrypted package being opened (null: the QR code alone, paper already sent to the app)
+const SEALED_TYPES = { pdf: 'application/pdf', txt: 'text/plain', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+
+function stopQr() {
+  clearInterval(qr.timer);
+  qr.stream?.getTracks().forEach((t) => t.stop());
+  qr.stream = null;
+}
+
+async function openQrScanner() {
+  const { parseQr } = await import('./sealcrypto.js');
+  qr.busy = false;
+  $('#qr-text').value = '';
+  $('#qr-status').textContent = 'Starting the camera…';
+  $('#qr-dialog').showModal();
+  const video = $('#qr-cam');
+  try {
+    qr.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    video.srcObject = qr.stream;
+    await video.play();
+  } catch {
+    $('#qr-status').textContent = 'The camera could not be opened. Allow the camera, or type the key under the QR code.';
+    return;
+  }
+  $('#qr-status').textContent = 'Looking for the QR code…';
+  const canvas = document.createElement('canvas');
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  qr.timer = setInterval(() => {
+    if (!video.videoWidth || qr.busy) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    g.drawImage(video, 0, 0);
+    const found = window.jsQR(g.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+    if (found?.data) unlockWithQr(parseQr(found.data), found.data);
+  }, 300);
+}
+$('#qr-btn').addEventListener('click', () => {
+  pkgOpen = null;
+  openQrScanner();
+});
+$('#qr-cancel').addEventListener('click', () => $('#qr-dialog').close());
+$('#qr-dialog').addEventListener('close', stopQr);
+$('#qr-use-text').addEventListener('click', async () => {
+  const { parseQr } = await import('./sealcrypto.js');
+  const text = $('#qr-text').value.replace(/\s+/g, '');
+  unlockWithQr(parseQr(text), text);
+});
+
+const openTime = (at) => new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** Scheduled release, by the server's clock: throws "opens at …" before the release time. */
+async function checkReleased(id) {
+  const info = await api('GET', `/api/papers/locked/${id}/info`);
+  if (info.releaseAt && info.serverNow < info.releaseAt) throw new Error(`This paper is not released yet. It opens at ${openTime(info.releaseAt)}.`);
+  return info;
+}
+
+async function unlockWithQr(key, raw) {
+  if (qr.busy) return;
+  if (!key) return void ($('#qr-status').textContent = raw ? 'That is not a question paper QR code.' : 'Type the key text first.');
+  if (pkgOpen && key.id !== pkgOpen.id) return void ($('#qr-status').textContent = '⚠ This QR code is for a different paper.');
+  qr.busy = true;
+  $('#qr-status').textContent = 'QR code found. Unlocking the question paper…';
+  try {
+    const info = await checkReleased(key.id);
+    let locked;
+    let meta;
+    if (pkgOpen) {
+      locked = pkgOpen.bytes;
+      meta = pkgOpen;
+    } else {
+      const res = await fetch(`/api/papers/locked/${key.id}/file`, { headers: { 'X-PE': '1' }, credentials: 'same-origin' });
+      if (!res.ok) throw new Error('This question paper was not found. Check that the board has sent it to the school.');
+      locked = new Uint8Array(await res.arrayBuffer());
+      meta = { fileName: decodeURIComponent(res.headers.get('X-File-Name') || 'paper.pdf'), title: info.title, language: info.language };
+    }
+    const bytes = await decrypt(locked, key, 'This QR code does not open the paper.');
+    $('#qr-dialog').close();
+    await showUnlocked(bytes, meta, 'the QR code');
+  } catch (e) {
+    qr.busy = false;
+    $('#qr-status').textContent = e.message;
+  }
+}
+
+async function decrypt(locked, key, wrong) {
+  const { unlockFile } = await import('./sealcrypto.js');
+  try {
+    return await unlockFile(locked, key);
+  } catch {
+    throw new Error(wrong);
+  }
+}
+
+async function showUnlocked(bytes, { fileName, title, language }, how) {
+  pkgOpen = null;
+  if (language && [...$('#language').options].some((o) => o.value === language)) $('#language').value = language;
+  const ext = String(fileName).toLowerCase().split('.').pop();
+  const file = new Blob([bytes], { type: SEALED_TYPES[ext] || 'application/octet-stream' });
+  // Keep the official paper one click away, to check the questions against it.
+  const link = el('a', { href: URL.createObjectURL(file), target: '_blank', rel: 'noopener' }, 'Open the official paper');
+  $('#qr-pdf').replaceChildren(`🔓 Unlocked with ${how}: “${title || fileName}”. `, link);
+  $('#qr-pdf').hidden = false;
+  await importFile(file, fileName, { title });
+}
+
+// ---------- the encrypted package (.svpaper) sent by the board before the exam ----------
+let pkgTimer = null;
+$('#pkg-btn').addEventListener('click', () => $('#pkg-file').click());
+$('#pkg-file').addEventListener('change', async () => {
+  const file = $('#pkg-file').files[0];
+  $('#pkg-file').value = '';
+  if (!file) return;
+  const status = $('#import-status');
+  try {
+    const p = JSON.parse(await file.text());
+    if (p.format !== 'scribe-voice-paper' || !Number.isInteger(p.id) || typeof p.data !== 'string') throw new Error();
+    const bin = atob(p.data);
+    pkgOpen = { id: p.id, title: p.title, language: p.language, fileName: p.fileName || 'paper.pdf', bytes: Uint8Array.from(bin, (c) => c.charCodeAt(0)) };
+  } catch {
+    status.hidden = false;
+    status.className = 'alert alert-error';
+    status.textContent = 'That is not an encrypted question paper (.svpaper). The exam board makes this file on the board page (/board.html). For a normal PDF, use Upload paper.';
+    return;
+  }
+  let info;
+  try {
+    info = await api('GET', `/api/papers/locked/${pkgOpen.id}/info`);
+  } catch (e) {
+    status.hidden = false;
+    status.className = 'alert alert-error';
+    status.textContent = e.message;
+    pkgOpen = null;
+    return;
+  }
+  const offset = info.serverNow - Date.now(); // the server's clock decides, not this laptop's
+  $('#pkg-info').textContent = `${pkgOpen.title} · ${languageLabel(pkgOpen.language)}${info.releaseAt ? ` · opens at ${openTime(info.releaseAt)}` : ''}`;
+  $('#pkg-online').hidden = !info.keyOnline;
+  $('#pkg-status').textContent = '';
+  const tick = () => {
+    const left = info.releaseAt ? info.releaseAt - (Date.now() + offset) : 0;
+    if (left > 0) {
+      const s = Math.ceil(left / 1000);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      $('#pkg-countdown').textContent = `🔒 Locked. Opens in ${h ? `${h} h ` : ''}${m} min ${s % 60} s.`;
+    } else $('#pkg-countdown').textContent = '✓ Release time reached: the paper can be opened.';
+    $('#pkg-online').disabled = left > 0;
+  };
+  tick();
+  clearInterval(pkgTimer);
+  pkgTimer = setInterval(tick, 1000);
+  $('#pkg-dialog').showModal();
+});
+$('#pkg-dialog').addEventListener('close', () => clearInterval(pkgTimer));
+$('#pkg-cancel').addEventListener('click', () => {
+  pkgOpen = null;
+  $('#pkg-dialog').close();
+});
+$('#pkg-qr').addEventListener('click', () => {
+  $('#pkg-dialog').close();
+  openQrScanner(); // pkgOpen stays: the QR code unlocks this package
+});
+$('#pkg-online').addEventListener('click', async () => {
+  $('#pkg-online').disabled = true;
+  $('#pkg-status').textContent = 'Asking the board for the key…';
+  try {
+    const res = await fetch(`/api/papers/locked/${pkgOpen.id}/key`, { method: 'POST', headers: { 'X-PE': '1' }, credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 423) throw new Error(`Not released yet. It opens at ${openTime(data.releaseAt)}.`);
+    if (!res.ok) throw new Error(data.error || 'The key could not be fetched.');
+    const bytes = await decrypt(pkgOpen.bytes, data, 'The key does not open this package.');
+    const meta = pkgOpen;
+    $('#pkg-dialog').close();
+    await showUnlocked(bytes, meta, 'the board’s key (released at the exam time)');
+  } catch (e) {
+    $('#pkg-status').textContent = e.message;
+    $('#pkg-online').disabled = false;
   }
 });
 

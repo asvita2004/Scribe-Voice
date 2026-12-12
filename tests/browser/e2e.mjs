@@ -89,6 +89,20 @@ await page('Page.enable');
 await page('Log.enable');
 
 const FAKE_SPEECH = `
+  // Headless Chrome cannot enter full screen from a script: proctoring is off, except on pages opened with proctortest.
+  try { if (location.search.includes('proctortest')) localStorage.removeItem('pe_test_no_proctor'); else localStorage.setItem('pe_test_no_proctor', '1'); } catch (e) {}
+  (() => {
+    const real = navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices) : null;
+    if (!navigator.mediaDevices) return;
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      if (!c || !c.video || !localStorage.getItem('pe_test_camera')) return real ? real(c) : Promise.reject(new Error('no camera'));
+      const cv = document.createElement('canvas'); cv.width = 640; cv.height = 480;
+      const g = cv.getContext('2d'); const img = new Image(); let shown = '';
+      const draw = () => { const src = localStorage.getItem('pe_test_camera'); if (src && src !== shown) { shown = src; img.src = src; } g.fillStyle = '#556'; g.fillRect(0, 0, 640, 480); if (img.complete && img.naturalWidth) { const k = Math.min(640 / img.naturalWidth, 480 / img.naturalHeight); const w = img.naturalWidth * k, h = img.naturalHeight * k; g.drawImage(img, (640 - w) / 2, (480 - h) / 2, w, h); } };
+      setInterval(draw, 100); draw();
+      return cv.captureStream(10);
+    };
+  })();
   window.__said = [];
   window.__recs = [];
   class FakeRec {
@@ -204,21 +218,14 @@ try {
   await evaluate(`document.querySelector('.key-banner-close').click()`);
   assert.equal(await evaluate('!!document.querySelector(".key-banner")'), false, 'closed with ×');
   step('no API key: red "basic features" banner, closable');
-  // Teacher / Helper: the guided tour starts on the "Staff login" link at the top right.
-  await evaluate(`document.querySelector('.role-btn[data-role=teacher]').click()`);
-  await waitFor('document.querySelector(".cm-title")?.textContent === "Teachers log in here"', 'tour starts at Staff login');
-  assert.equal(await evaluate('document.querySelector(".cm-next").textContent'), 'Continue to login');
-  assert.equal(await evaluate('document.querySelector("#staff-link").getAttribute("href")'), '/login.html?next=%2Fteacher.html%3Ftour%3D1');
-  await shot('01a-staff-login-spotlight', { width: 1280, height: 860, mobile: false });
-  await evaluate(`document.querySelector('.cm-end').click()`);
-  await waitFor('!document.querySelector(".cm-tip")');
-  assert.equal(await evaluate('document.querySelector("#staff-link").getAttribute("href")'), '/login.html', 'End tour: plain Staff login link again');
-  step('teacher/helper: tour starts by spotlighting "Staff login" (top right)');
+  // Only two choices: Student and Helper (the helper is also the teacher). No separate staff login link.
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".role-btn")].map((b) => b.dataset.role)'), ['student', 'helper']);
+  assert.equal(await evaluate('!!document.querySelector("#staff-link")'), false, 'no Staff login link');
+  await shot('01a-start-page', { width: 1280, height: 860, mobile: false });
+  step('start page: Student and Helper only; the helper logs in from the Helper card');
   // Start page tour: "Who are you?" → a tour for that role.
-  assert.equal(await evaluate('document.querySelectorAll(".role-btn").length'), 3);
   await evaluate(`document.querySelector('.role-btn[data-role=student]').click()`);
   await waitFor('!document.querySelector("#tour-view").hidden', 'student tour');
-  assert.equal(await evaluate('document.querySelector("#staff-link").hidden'), true, 'students do not see the staff login');
   assert.equal(await evaluate('document.querySelector("#tour-progress").textContent'), 'Step 1 of 6');
   // Voice: "Hey" + natural words move through the student tour; speech without "Hey" is ignored.
   const tourSay = async (t) => {
@@ -251,8 +258,8 @@ try {
   await shot('01b-tour-student-join');
   // Teachers and helpers: log in, then a guided tour on the real page.
   const switchLinks = await evaluate(`[...document.querySelectorAll('#tour-switch a')].map((a) => a.getAttribute('href'))`);
-  assert.deepEqual(switchLinks, ['/login.html?next=%2Fteacher.html%3Ftour%3D1', '/login.html?next=%2Fdashboard.html%3Ftour%3D1']);
-  step('start page: who are you → spoken student tour (no staff login); teacher/helper → login + guided tour');
+  assert.deepEqual(switchLinks, ['/login.html?next=%2Fdashboard.html%3Ftour%3D1']);
+  step('start page: who are you → spoken student tour; helper → login + guided tour');
   await phone();
   await go('/login.html');
   await waitFor('!document.querySelector("#demo-hint").hidden', 'demo hint');
@@ -291,8 +298,8 @@ try {
   await waitFor('!document.querySelector("#created").hidden', 'session created');
   const code1 = await evaluate('document.querySelector("#created-code").textContent');
   assert.match(code1, /^[A-Z0-9]{6}$/);
-  assert.equal(await evaluate('document.querySelector("input[value=hearing]").disabled'), true);
-  step(`session created (join code ${code1}); phase-2 profiles disabled`);
+  assert.equal(await evaluate('[...document.querySelectorAll("input[name=profile]")].filter((i) => !i.disabled).length'), 5, 'all five conditions can be chosen');
+  step(`session created (join code ${code1}); all five conditions available`);
   await shot('03-created-phone');
   await evaluate(`document.querySelector('#start-here').click()`);
   await waitFor('location.pathname === "/exam.html"', 'exam page');
@@ -569,18 +576,217 @@ try {
   assert.ok(await evaluate('!!document.querySelector(\'[aria-label="Student Roll 101"]\')'), 'other students untouched');
   step('× removes a student (running exam ended first, after confirmation)');
 
+  // ---------- the two newer conditions: simple mode and hearing ----------
+  const mk = async (who, profile, options = {}) => JSON.parse(await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const papers = (await (await fetch('/api/helper/papers', { headers: H })).json()).papers;
+    const paper = papers.find((p) => p.language === 'en-IN');
+    const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: '${who}', profiles: ['${profile}'], language: 'en-IN', examId: paper.id, durationMin: 30, options: ${JSON.stringify(options)} }) })).json()).session;
+    await fetch('/api/helper/sessions/' + s.id + '/start', { method: 'POST', headers: H, body: '{}' });
+    const { url } = await (await fetch('/api/helper/sessions/' + s.id + '/open', { method: 'POST', headers: H, body: '{}' })).json();
+    return JSON.stringify({ id: s.id, url });
+  })()`));
+  // Simple mode (intellectual disability): four big picture buttons, extra controls hidden.
+  const simple = await mk('Roll 606', 'intellectual');
+  await go(simple.url);
+  await waitFor('!document.querySelector("#begin-overlay").hidden');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('document.body.classList.contains("f-simple")', 'simple mode on');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("#simple-bar")).display'), 'grid', 'picture buttons shown');
+  assert.equal(await evaluate('document.querySelectorAll("#simple-bar .simple-btn").length'), 4);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".controls")).display'), 'none', 'extra controls hidden');
+  await waitFor(`window.__said.join(' ').includes('Say Hey, next, for the next question')`, 'simple spoken instructions');
+  await shot('16-simple-mode');
+  await evaluate(`document.querySelector('#simple-bar [data-action=nextQuestion]').click()`);
+  await waitFor('document.querySelector("#q-count").textContent.startsWith("Question 2")', 'Next picture button works');
+  step('simple mode: four picture buttons (Next / Hear again / Help / Finish), simple instructions, extra controls hidden');
+  // Hearing: everything the app says appears as captions; beeps flash the screen.
+  const hearing = await mk('Roll 707', 'hearing');
+  await go(hearing.url);
+  await waitFor('!document.querySelector("#begin-overlay").hidden');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('!document.querySelector("#mode-overlay").hidden', 'student chooses: type or speak');
+  await shot('17a-hearing-choice');
+  // The student can say it instead of clicking.
+  await waitFor('window.__recs.some((r) => r.running)', 'choice screen listens');
+  await evaluate(`window.__speak('hey speak')`);
+  await waitFor('document.querySelector("#mode-overlay").hidden', 'Hey, speak chooses speaking');
+  await waitFor('!document.querySelector("#caption-bar").hidden && document.querySelector("#caption-bar").textContent.includes("Exam started")', 'captions show what the app says');
+  assert.equal(await evaluate('document.querySelector("#answer").readOnly'), false, 'can type the answer');
+  await evaluate(`document.querySelector('#speak-btn').click()`); // starting to write beeps → the screen flashes
+  await waitFor('document.querySelector("#screen-flash").classList.contains("on")', 'screen flash instead of a beep');
+  await shot('17-hearing-captions');
+  step('hearing: captions for everything the app says, screen flash for beeps, typing allowed');
+  // Hearing, "Typing": the big answer box comes first and the microphone stays off.
+  const typer = await mk('Roll 808', 'hearing');
+  await go(typer.url);
+  await waitFor('!document.querySelector("#begin-overlay").hidden');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('!document.querySelector("#mode-overlay").hidden', 'choice screen');
+  await evaluate(`document.querySelector('#mode-type').click()`);
+  await waitFor('document.body.classList.contains("f-typing")', 'typing layout');
+  await waitFor('document.activeElement.id === "answer"', 'cursor in the answer box');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".speak-zone")).display'), 'none', 'no speak button');
+  await page('Input.insertText', { text: 'Plants make food from sunlight.' });
+  await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'typed answer saved', 6000);
+  await sleep(1500);
+  assert.equal(await evaluate('window.__recs.filter((r) => r.running).length'), 0, 'microphone stays off');
+  assert.equal(await evaluate('window.__recs.filter((r) => r.running).length'), 0, 'microphone off while typing');
+  await shot('18-hearing-typing');
+  // The student can switch to speaking during the exam.
+  assert.equal(await evaluate('document.querySelector("#mode-switch").textContent'), '🎤 Speak instead');
+  await evaluate(`document.querySelector('#mode-switch').click()`);
+  await waitFor('!document.body.classList.contains("f-typing") && window.__recs.some((r) => r.running)', 'switched to speaking: microphone on');
+  step('hearing: the student chooses Type or Speak at the start (click, or "Hey, type" / "Hey, speak"), and can switch during the exam');
+
+  // ---------- proctoring: the exam stays in full screen until it is submitted ----------
+  const pr = await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const papers = (await (await fetch('/api/helper/papers', { headers: H })).json()).papers;
+    const paper = papers.find((p) => p.language === 'en-IN');
+    const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: 'Roll 505', profiles: ['dyslexia'], language: 'en-IN', examId: paper.id, durationMin: 30 }) })).json()).session;
+    await fetch('/api/helper/sessions/' + s.id + '/start', { method: 'POST', headers: H, body: '{}' });
+    const { url } = await (await fetch('/api/helper/sessions/' + s.id + '/open', { method: 'POST', headers: H, body: '{}' })).json();
+    return JSON.stringify({ id: s.id, url });
+  })()`);
+  const { id: prId, url: prUrl } = JSON.parse(pr);
+  await go(`${prUrl}&proctortest=1`);
+  await waitFor('!document.querySelector("#begin-overlay").hidden', 'proctored exam page');
+  await evaluate(`document.querySelector('#begin-btn').click()`); // a script click: no full screen yet
+  await waitFor('!document.querySelector("#lock-overlay").hidden', 'lock screen asks to enter full screen', 8000);
+  // A real key press (trusted) returns to full screen.
+  for (const type of ['keyDown', 'keyUp']) await page('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await waitFor('document.querySelector("#lock-overlay").hidden && !!document.fullscreenElement', 'back in full screen after a key press', 8000);
+  // Leaving full screen covers the exam again and is logged.
+  await evaluate('document.exitFullscreen()');
+  await waitFor('!document.querySelector("#lock-overlay").hidden', 'leaving full screen covers the exam', 8000);
+  assert.match(await evaluate('document.querySelector("#lock-title").textContent'), /Exam paused/);
+  await shot('15-proctor-lock');
+  // Copy/paste is blocked during the exam.
+  assert.equal(await evaluate(`(() => { const e = new Event('paste', { bubbles: true, cancelable: true }); document.dispatchEvent(e); return e.defaultPrevented; })()`), true, 'paste blocked');
+  // The helper sees it.
+  await go('/dashboard.html');
+  await waitFor('[...document.querySelectorAll(".session-card")].some((c) => c.textContent.includes("Roll 505") && c.textContent.includes("Out of full screen"))', 'dashboard shows the student is out of full screen');
+  const prLog = await evaluate(`fetch('/api/helper/sessions/${prId}/log', { headers: { 'X-PE': '1' } }).then((r) => r.json()).then((j) => j.log.map((e) => e.event).join(','))`);
+  assert.match(prLog, /left_fullscreen/);
+  assert.match(prLog, /returned_to_exam/);
+  step('proctoring: exam locked to full screen; leaving covers it, is logged and shown to the helper');
+
+  // ---------- face recognition: registered photo vs the live camera ----------
+  // Faces are cut from a sample photo that ships with the face engine (used only by this test). The fake
+  // camera shows whichever face is in localStorage "pe_test_camera".
+  const sample = 'data:image/jpeg;base64,' + fs.readFileSync(path.resolve('node_modules/@vladmandic/face-api/demo/sample1.jpg')).toString('base64');
+  const faces = JSON.parse(await evaluate(`(async () => {
+    const face = await import('/js/face.js');
+    const api = await face.loadFaceEngine();
+    const im = new Image(); im.src = ${JSON.stringify(sample)}; await im.decode();
+    const all = await api.detectAllFaces(im, new api.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 }));
+    const boxes = all.map((f) => f.box).sort((a, b) => a.x - b.x);
+    const crop = (b, scale) => { const c = document.createElement('canvas'); const pad = b.width * 0.5; c.width = Math.round((b.width + pad * 2) * scale); c.height = Math.round((b.height + pad * 2) * scale); c.getContext('2d').drawImage(im, b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.92); };
+    return JSON.stringify({ a: crop(boxes[0], 1), a2: crop(boxes[0], 1.4), b: crop(boxes[1], 1) });
+  })()`));
+  const photoA = path.join(tmp, 'student-a.jpg');
+  fs.writeFileSync(photoA, Buffer.from(faces.a.split(',')[1], 'base64'));
+  const camera = (dataUrl) => evaluate(`localStorage.setItem('pe_test_camera', ${JSON.stringify(dataUrl)})`);
+
+  // Register a student in advance: photo, helper, consent.
+  await go('/register.html');
+  await waitFor('document.querySelector("#helper").options.length > 1', 'register page');
+  await evaluate(`document.querySelector('#identifier').value = 'Roll 909';
+    document.querySelector('#helper').selectedIndex = 1;`);
+  {
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#photo-file' });
+    await page('DOM.setFileInputFiles', { nodeId, files: [photoA] });
+  }
+  await waitFor('document.querySelector("#photo-status").textContent.startsWith("✓ Face found")', 'face found in the photo', 30000);
+  await evaluate(`document.querySelector('#reg-form').requestSubmit()`);
+  await waitFor('!document.querySelector("#reg-error").hidden', 'consent is required');
+  await evaluate(`document.querySelector('#consent').click(); document.querySelector('#reg-form').requestSubmit()`);
+  await waitFor('document.querySelector("#reg-list").textContent.includes("Roll 909") && document.querySelector("#reg-list").textContent.includes("✓ Registered")', 'student registered');
+  await shot('19-register-students', { width: 1280, height: 1000, mobile: false });
+  step('students registered in advance: photo (face fingerprint only), helper, parent consent required');
+
+  // Exam day: the camera matches the registered student, then sees someone else.
+  const fr = JSON.parse(await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const papers = (await (await fetch('/api/helper/papers', { headers: H })).json()).papers;
+    const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: 'Roll 909', profiles: ['dyslexia'], language: 'en-IN', examId: papers.find((p) => p.language === 'en-IN').id, durationMin: 30 }) })).json()).session;
+    await fetch('/api/helper/sessions/' + s.id + '/start', { method: 'POST', headers: H, body: '{}' });
+    const { url } = await (await fetch('/api/helper/sessions/' + s.id + '/open', { method: 'POST', headers: H, body: '{}' })).json();
+    return JSON.stringify({ id: s.id, url });
+  })()`));
+  // Before the exam opens: someone else in front of the camera is stopped at the face check.
+  await camera(faces.b);
+  await go(fr.url);
+  await waitFor('!document.querySelector("#face-gate").hidden', 'face check before the exam', 30000);
+  await waitFor('document.querySelector("#gate-status").textContent.includes("does not match")', 'wrong face: exam does not open', 40000);
+  assert.equal(await evaluate('document.querySelector("#begin-overlay").hidden'), true, 'Tap to begin is not shown');
+  await shot('19a-face-gate-mismatch');
+  await evaluate(`document.querySelector('#gate-pin').value = '0000'; document.querySelector('#gate-helper').requestSubmit()`);
+  await waitFor('!document.querySelector("#gate-pin-error").hidden', 'wrong helper PIN refused');
+  // The right student sits down and tries again.
+  await camera(faces.a2); // the same student, a different picture
+  await sleep(1200);
+  await evaluate(`document.querySelector('#gate-retry').click()`);
+  await waitFor('!document.querySelector("#begin-overlay").hidden && document.querySelector("#face-gate").hidden', 'right face: Tap to begin', 40000);
+  step('face check before the exam: a different face cannot open it (check with helper); the registered student gets in');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  const faceLog = () => evaluate(`fetch('/api/helper/sessions/${fr.id}/log', { headers: { 'X-PE': '1' } }).then((r) => r.json()).then((j) => j.log.map((e) => e.event).join(','))`);
+  await waitFor('!document.querySelector("#face-watch").hidden', 'camera preview shown', 30000);
+  for (let i = 0; i < 100 && !/face_verified/.test(await faceLog()); i++) await sleep(300);
+  assert.match(await faceLog(), /face_verified/, 'registered student recognised');
+  await camera(faces.b); // someone else sits down
+  await sleep(1200);
+  await evaluate('window.__faceCheckNow()');
+  for (let i = 0; i < 60 && !/face_mismatch/.test(await faceLog()); i++) await sleep(300);
+  assert.match(await faceLog(), /face_mismatch/, 'a different person is caught');
+  await waitFor('document.querySelector("#face-note").textContent.includes("could not be matched")', 'student is told');
+  await shot('20-face-mismatch');
+  await go('/dashboard.html');
+  await waitFor('[...document.querySelectorAll(".session-card")].some((c) => c.textContent.includes("Roll 909") && c.textContent.includes("Face does not match"))', 'helper sees: face does not match');
+  await sleep(7000); // a few dashboard refreshes: warnings must not pile up
+  assert.equal(await evaluate('[...document.querySelectorAll("#help-banner .row")].filter((r) => r.textContent.includes("Roll 909")).length'), 1, 'one warning line per student');
+  step('exam: live camera matches the registered student; a different person is logged and shown to the helper');
+
+  await evaluate(`localStorage.removeItem('pe_test_camera')`);
+
+  // The helper's exam room is locked to full screen while students are writing.
+  await go('/dashboard.html?proctortest=1');
+  await waitFor('!document.querySelector("#lock-overlay").hidden', 'exam room asks for full screen while exams run', 10000);
+  assert.match(await evaluate('document.querySelector("#lock-title").textContent'), /Exams are running/);
+  for (const type of ['keyDown', 'keyUp']) await page('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await waitFor('document.querySelector("#lock-overlay").hidden && !!document.fullscreenElement', 'exam room in full screen', 8000);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".topbar nav a")).display'), 'none', 'menu hidden while locked');
+  await evaluate('document.exitFullscreen()');
+  await waitFor('!document.querySelector("#lock-overlay").hidden', 'leaving full screen covers the exam room', 8000);
+  await shot('21-helper-room-lock', { width: 1280, height: 900, mobile: false });
+  for (const type of ['keyDown', 'keyUp']) await page('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await waitFor('document.querySelector("#lock-overlay").hidden', 'back in the exam room', 8000);
+  // End every running exam: the room unlocks by itself.
+  await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const { sessions } = await (await fetch('/api/helper/sessions?scope=all', { headers: H })).json();
+    for (const s of sessions.filter((x) => ['active', 'paused', 'ready'].includes(x.status))) await fetch('/api/helper/sessions/' + s.id + '/end', { method: 'POST', headers: H, body: '{}' });
+  })()`);
+  await waitFor('!document.body.classList.contains("room-locked") && !document.fullscreenElement', 'exam room unlocks when every student is done', 15000);
+  const helperLog = await evaluate(`fetch('/api/helper/activity', { headers: { 'X-PE': '1' } }).then((r) => r.json()).then((j) => j.activity.map((a) => a.event).join(','))`);
+  for (const e of ['room_locked', 'left_fullscreen', 'returned_to_exam', 'room_unlocked']) assert.ok(helperLog.includes(e), e);
+  await evaluate(`localStorage.setItem('pe_test_no_proctor', '1')`);
+  step('helper: exam room locked to full screen while students write; exits are logged; unlocks when all have submitted');
+
   // ---------- teacher ----------
   // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
   // From the start page's Teacher button: login page with demo accounts, guided tour starts there.
   await go('/login.html?next=%2Fteacher.html%3Ftour%3D1');
   await waitFor('document.querySelector(".cm-title")?.textContent === "Demo accounts"', 'login tour starts');
-  assert.equal(await evaluate('document.querySelector("#demo-teacher .demo-pass").textContent'), 'demo1234', 'demo password shown');
+  assert.equal(await evaluate('document.querySelector("#demo-helper .demo-pass").textContent'), 'demo1234', 'demo password shown');
   assert.equal(await evaluate('document.querySelector("#demo-pin code").textContent'), '2468', 'helper PIN shown');
-  assert.ok(await evaluate('document.querySelector("#demo-teacher").classList.contains("demo-pick")'), 'teacher row highlighted');
+  assert.equal(await evaluate('!!document.querySelector("#demo-teacher")'), false, 'no separate teacher account shown');
   assert.equal(await evaluate('location.pathname'), '/login.html', 'login form shown even though already logged in');
   // The visitor reads the demo box and types the username and password; Continue unlocks only when correct.
   await evaluate(`document.querySelector('.cm-next').click()`);
-  await waitFor('document.querySelector(".cm-title").textContent === "The teacher account"');
+  await waitFor('document.querySelector(".cm-title").textContent === "The helper account"');
   await evaluate(`document.querySelector('.cm-next').click()`);
   await waitFor('document.querySelector(".cm-title").textContent === "Type the username"');
   await waitFor('document.activeElement.id === "username"', 'cursor in the username field');
@@ -588,7 +794,7 @@ try {
   assert.equal(await evaluate('document.querySelector("#username").value'), '', 'not filled in for the visitor');
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".cm-ring2")).display !== "none"'), true, 'demo username highlighted too');
   await shot('12a-login-tour', { width: 1280, height: 900, mobile: false });
-  await page('Input.insertText', { text: 'teach' });
+  await page('Input.insertText', { text: 'help' });
   await sleep(300);
   assert.equal(await evaluate('document.querySelector(".cm-title").textContent'), 'Type the username', 'half a username is not enough');
   await page('Input.insertText', { text: 'er' });
@@ -601,7 +807,7 @@ try {
   for (const type of ['mousePressed', 'mouseReleased']) {
     await page('Input.dispatchMouseEvent', { type, x: lb.x + lb.width / 2, y: lb.y + lb.height / 2, button: 'left', clickCount: 1 });
   }
-  await waitFor('location.pathname === "/teacher.html" && document.querySelectorAll("#paper-list li").length >= 3', 'logged in as teacher');
+  await waitFor('location.pathname === "/teacher.html" && document.querySelectorAll("#paper-list li").length >= 3', 'helper opens Question papers');
   await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'tour continues after login');
   await evaluate(`document.querySelector('.cm-end').click()`);
   await waitFor('!document.querySelector(".cm-tip")');
@@ -615,7 +821,7 @@ try {
     document.querySelector('#publish').click();`);
   await waitFor('document.querySelector("#edit-status").textContent.startsWith("Published")', 'paper published');
   await shot('12-teacher', { width: 1280, height: 1000, mobile: false });
-  step('teacher creates and publishes a paper');
+  step('helper (also the teacher) creates and publishes a paper');
   await go('/teacher.html?tour=1');
   await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'teacher tour starts from ?tour=1');
   assert.equal(await evaluate('location.search'), '', '?tour=1 removed so a reload does not restart it');
@@ -626,7 +832,7 @@ try {
   assert.equal(await evaluate('document.querySelector("#edit-view").hidden'), false, 'tour opened the editor');
   await evaluate(`document.querySelector('.cm-end').click()`);
   await waitFor('!document.querySelector(".cm-tip") && !document.querySelector("#list-view").hidden', 'End tour closes the empty editor');
-  step('teacher: guided tour from the start page link; End tour leaves the page as it was');
+  step('question papers: guided tour; End tour leaves the page as it was');
 
   // Question builder: how many questions, then type → options → marks for each one.
   await evaluate(`document.querySelector('#new-paper').click()`);
@@ -662,6 +868,87 @@ try {
   assert.equal(await evaluate(`document.querySelector('.option-list .opt-label').textContent`), '(a)');
   await shot('14-teacher-import', { width: 1280, height: 1200, mobile: false });
   step('upload a paper: questions, MCQ options and marks found automatically');
+
+  // ---------- the board locks a paper: QR key (the server never sees the paper) ----------
+  const boardFile = path.join(tmp, 'board-paper.txt');
+  fs.writeFileSync(boardFile, '1. Name the largest planet. (2 marks)\n2. Explain why the sky is blue. (5 marks)\n');
+  await go('/board.html');
+  await waitFor('document.querySelector("#lock-language").options.length > 0', 'board page');
+  await evaluate(`document.querySelector('#lock-title').value = 'Board Physics'; document.querySelector('#lock-language').value = 'en-IN'`);
+  {
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#lock-file' });
+    await page('DOM.setFileInputFiles', { nodeId, files: [boardFile] });
+  }
+  await evaluate(`document.querySelector('#lock-form').requestSubmit()`);
+  await waitFor('!document.querySelector("#qr-card").hidden && document.querySelector("#qr-image img")', 'paper locked: QR key shown', 15000);
+  await shot('23-board-qr', { width: 1280, height: 1100, mobile: false });
+  const qrKey = await evaluate('document.querySelector("#qr-card").dataset.qr');
+  const qrImage = await evaluate('document.querySelector("#qr-image img").src');
+  assert.match(qrKey, /^SV1\.\d+\./);
+  const lockedId = Number(qrKey.split('.')[1]);
+  // The server has only the locked file: it does not contain the paper's words.
+  const stored = await evaluate(`fetch('/api/papers/locked/${lockedId}/file', { headers: { 'X-PE': '1' } }).then((r) => r.arrayBuffer()).then((b) => new TextDecoder().decode(b))`);
+  assert.equal(stored.includes('largest planet'), false, 'stored file is locked');
+  step('board: paper locked in the browser; only the locked file is stored; QR key made');
+
+  // Question papers → New paper → "QR code": the envelope's QR unlocks the government's PDF into questions.
+  await go('/teacher.html');
+  await waitFor('document.querySelector("#new-paper")', 'question papers page');
+  await evaluate(`document.querySelector('#new-paper').click()`);
+  await waitFor('!document.querySelector("#edit-view").hidden', 'new paper');
+  await evaluate(`localStorage.setItem('pe_test_camera', ${JSON.stringify(qrImage)}); document.querySelector('#qr-btn').click()`);
+  await waitFor('!document.querySelector("#qr-pdf").hidden && document.querySelectorAll("#questions .question-row textarea")[0]?.value.includes("largest planet")', 'QR code: paper unlocked and questions filled in', 20000);
+  await evaluate(`localStorage.removeItem('pe_test_camera')`);
+  assert.equal(await evaluate('document.querySelector("#title").value'), 'Board Physics', 'title from the board');
+  assert.equal(await evaluate('document.querySelector("#qr-dialog").open'), false, 'scanner closed');
+  await shot('24-paper-from-qr', { width: 1280, height: 1000, mobile: false });
+  step('question papers: "QR code" button scans the envelope QR, unlocks the official paper and fills in the questions');
+
+  // Encrypted package: sent before the exam, opens only at the release time (server clock).
+  const localTime = (msFromNow) => evaluate(`(() => { const d = new Date(Date.now() + ${msFromNow}); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); })()`);
+  const lockPackage = async (title, msFromNow) => {
+    await go('/board.html');
+    await waitFor('document.querySelector("#lock-language").options.length > 0', 'board page');
+    await evaluate(`document.querySelector('#lock-title').value = ${JSON.stringify(title)}; document.querySelector('#lock-language').value = 'en-IN'; document.querySelector('#lock-release').value = ${JSON.stringify(await localTime(msFromNow))}; document.querySelector('#lock-online').checked = true`);
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#lock-file' });
+    await page('DOM.setFileInputFiles', { nodeId, files: [boardFile] });
+    await evaluate(`document.querySelector('#lock-form').requestSubmit()`);
+    await waitFor('!document.querySelector("#qr-card").hidden && window.__svPackage', 'paper locked with a release time', 15000);
+    const file = path.join(tmp, `${title.replace(/\W+/g, '-')}.svpaper`);
+    fs.writeFileSync(file, await evaluate('window.__svPackage.text'));
+    assert.equal(fs.readFileSync(file, 'utf8').includes('largest planet'), false, 'the package is encrypted');
+    return { file, qr: await evaluate('document.querySelector("#qr-image img").src') };
+  };
+  const openPackage = async (file) => {
+    await go('/teacher.html');
+    await waitFor('document.querySelector("#new-paper")');
+    await evaluate(`document.querySelector('#new-paper').click()`);
+    await waitFor('!document.querySelector("#edit-view").hidden');
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#pkg-file' });
+    await page('DOM.setFileInputFiles', { nodeId, files: [file] });
+    await waitFor('document.querySelector("#pkg-dialog").open', 'package dialog');
+  };
+  // Release time in one hour: locked, even with the right QR code.
+  const later = await lockPackage('Board Chemistry', 3600_000);
+  await openPackage(later.file);
+  assert.match(await evaluate('document.querySelector("#pkg-countdown").textContent'), /Locked\. Opens in/);
+  assert.equal(await evaluate('document.querySelector("#pkg-online").disabled'), true, 'online unlock waits for the time');
+  await shot('25-package-locked', { width: 1280, height: 900, mobile: false });
+  await evaluate(`localStorage.setItem('pe_test_camera', ${JSON.stringify(later.qr)}); document.querySelector('#pkg-qr').click()`);
+  await waitFor('document.querySelector("#qr-status").textContent.includes("not released yet")', 'QR code refused before the release time', 20000);
+  await evaluate(`localStorage.removeItem('pe_test_camera'); document.querySelector('#qr-cancel').click()`);
+  assert.equal(await evaluate('document.querySelectorAll("#questions .question-row textarea")[0]?.value || ""'), '', 'nothing filled in');
+  // Release time reached: the board's key server releases the key, and the paper opens.
+  const now = await lockPackage('Board Biology', -60_000);
+  await openPackage(now.file);
+  await waitFor('document.querySelector("#pkg-countdown").textContent.includes("Release time reached") && !document.querySelector("#pkg-online").disabled');
+  await evaluate(`document.querySelector('#pkg-online').click()`);
+  await waitFor('!document.querySelector("#qr-pdf").hidden && document.querySelectorAll("#questions .question-row textarea")[0]?.value.includes("largest planet")', 'released: paper unlocked and questions filled in', 20000);
+  assert.match(await evaluate('document.querySelector("#qr-pdf").textContent'), /key \(released at the exam time\)/);
+  step('encrypted file: package sent early stays locked until the release time (even with the QR); then the board key opens it');
 
   const realErrors = errors.filter((e) => !/favicon|fonts\.googleapis|fonts\.gstatic|ERR_INTERNET_DISCONNECTED|net::ERR/.test(e));
   assert.deepEqual(realErrors, [], 'no JavaScript errors in the browser');

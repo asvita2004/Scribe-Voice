@@ -90,7 +90,7 @@ test('health and config work without login or Wispr key', async () => {
   const cfg = await c('GET', '/api/config');
   assert.equal(cfg.data.smartMode.enabled, false);
   assert.ok(cfg.data.languages.some((l) => l.code === 'ta-IN'));
-  assert.equal(cfg.data.profiles.filter((p) => p.available).length, 3);
+  assert.equal(cfg.data.profiles.filter((p) => p.available).length, 5); // all five conditions
 });
 
 test('login: valid, invalid, protected routes, logout', async () => {
@@ -105,8 +105,8 @@ test('login: valid, invalid, protected routes, logout', async () => {
   assert.equal(ok.data.user.password_hash, undefined);
   assert.equal((await c('GET', '/api/auth/me')).status, 200);
   assert.equal((await c('GET', '/api/helper/sessions')).status, 200);
-  // Teacher-only route is forbidden to a helper.
-  assert.equal((await c('GET', '/api/papers')).status, 403);
+  // Helpers are also the teachers: they can make question papers.
+  assert.equal((await c('GET', '/api/papers')).status, 200);
   await c('POST', '/api/auth/logout', {});
   assert.equal((await c('GET', '/api/auth/me')).status, 401);
 });
@@ -133,7 +133,7 @@ test('session creation validates profiles, language and paper', async () => {
   const englishPaper = papers.find((p) => p.language === 'en-IN');
   const base = { studentIdentifier: 'S1', language: 'ta-IN', examId: tamilPaper.id };
   assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: [] })).status, 400);
-  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['hearing'] })).status, 400);
+  assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['telepathy'] })).status, 400);
   assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual'], language: 'xx' })).status, 400);
   assert.equal((await h('POST', '/api/helper/sessions', { ...base, profiles: ['visual'], examId: 99999 })).status, 400);
   // The paper must be written in the student's language.
@@ -337,4 +337,26 @@ test('teacher builds, publishes and protects papers', async () => {
   assert.equal((await t('DELETE', `/api/papers/${dup.data.paper.id}`)).status, 200);
   // Smart mode is off without a key.
   assert.equal((await t('POST', '/api/papers/smart-transcribe', { audioBase64: 'AAAA' })).status, 501);
+});
+
+test('proctoring: leaving full screen is logged and shown on the dashboard until the student returns', async () => {
+  const h = await loggedInHelper();
+  const { id, token } = await newSession(h);
+  const st = student(token);
+  // Before the exam starts, reports are ignored.
+  assert.equal((await st('POST', '/api/student/proctor', { event: 'left_fullscreen' })).data.ignored, true);
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  assert.equal((await st('POST', '/api/student/proctor', { event: 'teleported' })).status, 400);
+  assert.equal((await st('POST', '/api/student/proctor', { event: 'left_fullscreen' })).status, 200);
+  const card = async () => (await h('GET', '/api/helper/sessions')).data.sessions.find((s) => s.id === id);
+  let s = await card();
+  assert.equal(s.proctor.away, true);
+  assert.equal(s.proctor.exits, 1);
+  await st('POST', '/api/student/proctor', { event: 'returned_to_exam' });
+  await st('POST', '/api/student/proctor', { event: 'blocked_action', kind: 'paste' });
+  s = await card();
+  assert.equal(s.proctor.away, false, 'back in full screen');
+  assert.equal(s.proctor.exits, 1);
+  const log = (await h('GET', `/api/helper/sessions/${id}/log`)).data.log.map((e) => e.event);
+  assert.ok(['left_fullscreen', 'returned_to_exam', 'blocked_action'].every((e) => log.includes(e)));
 });

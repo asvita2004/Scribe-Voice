@@ -19,13 +19,16 @@
       <nav aria-label="Main">
         <a href="/dashboard.html" aria-current="page">Exam room</a>
         <a href="/setup.html">New student</a>
-        <a href="/teacher.html" id="nav-papers" hidden>Question papers</a>
+        <a href="/register.html">Students</a>
+        <a href="/teacher.html">Question papers</a>
+        <a href="/board.html">Lock board paper</a>
         <button type="button" id="logout">Log out</button>
       </nav>
     </div>
   </header>
 
   <main id="main" class="container">
+    <div id="room-lock-note" class="alert alert-info" role="status" hidden>🔒 Exams are running: this screen is locked to the exam room until every student submits.</div>
     <div id="help-banner" class="help-banner" role="alert" hidden></div>
 
     <div class="page-head">
@@ -40,6 +43,7 @@
           <option value="today">Today and running</option>
           <option value="all">All sessions</option>
         </select>
+        <button type="button" class="btn btn-secondary" id="helper-log-btn">Helper log</button>
         <a class="btn" href="/setup.html">+ New student</a>
       </div>
     </div>
@@ -47,6 +51,16 @@
     <div id="load-error" class="alert alert-error" role="alert" hidden></div>
     <div id="sessions" class="grid grid-3" aria-live="polite"></div>
   </main>
+
+  <!-- While students are writing, the exam room stays in full screen (see proctor.js). -->
+  <div class="overlay lock-overlay" id="lock-overlay" hidden tabindex="-1">
+    <div class="panel" role="alertdialog" aria-labelledby="lock-title" aria-describedby="lock-text">
+      <h1 id="lock-title">Exams are running</h1>
+      <p id="lock-text">This screen stays in full screen until every student has submitted. Press any key, or tap here, to go back to the exam room.</p>
+      <p class="muted small">Leaving the exam room is written to the helper log.</p>
+      <button type="button" class="btn btn-lg" id="lock-return">Return to the exam room</button>
+    </div>
+  </div>
 
   <dialog id="log-dialog" aria-labelledby="log-title">
     <div class="dialog-body">

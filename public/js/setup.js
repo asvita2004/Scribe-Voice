@@ -45,7 +45,7 @@ function renderPapers() {
     $('#paper').replaceChildren(el('option', { value: '' }, `No ${languageLabel(lang)} paper yet`));
     $('#duration').value = '';
     if (papers.length) {
-      showError(err, `There is no published question paper in ${languageLabel(lang)} yet. Ask a teacher to create one (they can duplicate an existing paper and translate it).`);
+      showError(err, `There is no published question paper in ${languageLabel(lang)} yet. Create one in Question papers (you can duplicate an existing paper and translate it).`);
     }
     return;
   }
@@ -58,7 +58,7 @@ async function loadPapers() {
     ({ papers } = await api('GET', '/api/helper/papers'));
     if (!papers.length) {
       $('#paper').replaceChildren(el('option', { value: '' }, 'No published papers yet'));
-      showError(err, 'There are no published question papers. Ask a teacher to publish one first.');
+      showError(err, 'There are no published question papers. Publish one in Question papers first.');
       return;
     }
     renderPapers();
@@ -114,6 +114,28 @@ async function openHere(start) {
   }
 }
 $('#start-here').addEventListener('click', () => openHere(true));
+
+// Kiosk launcher: a small Windows file that opens this student's exam in Chrome (or Edge) kiosk mode.
+$('#kiosk-download')?.addEventListener('click', async () => {
+  try {
+    const { url } = await api('POST', `/api/helper/sessions/${created.id}/open`, {});
+    const examUrl = new URL(url, location.origin).href;
+    const bat = [
+      '@echo off',
+      'rem Scribe Voice - opens the exam in kiosk mode (full screen, no tabs or address bar).',
+      'rem Close all Chrome and Edge windows first. To leave kiosk mode after the exam: Alt+F4.',
+      `start "" chrome --kiosk --no-first-run "${examUrl}" || start "" msedge --kiosk "${examUrl}" --edge-kiosk-type=fullscreen`,
+      '',
+    ].join(String.fromCharCode(13, 10));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bat], { type: 'application/octet-stream' }));
+    a.download = `scribe-voice-kiosk-${created.joinCode}.bat`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) {
+    showError(err, e.message);
+  }
+});
 $('#open-here').addEventListener('click', () => openHere(false));
 $('#another').addEventListener('click', () => {
   form.reset();

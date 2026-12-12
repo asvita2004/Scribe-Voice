@@ -10,6 +10,7 @@ import * as edit from './editor.js';
 import { AnswerBuffer } from './editor.js';
 import { ExamTimer, formatClock } from './timer.js';
 import { languageInfo, languageLabel, optionLabel } from './languages.js';
+import { createProctor } from './proctor.js';
 
 const token = new URLSearchParams(location.search).get('t');
 const POLL_MS = 4000;
@@ -45,12 +46,14 @@ const S = {
  * disability – always had this; set to false to make other students tap to switch the microphone on.)
  */
 const COMMAND_MODE_BY_DEFAULT = true;
-const listensForCommands = () => COMMAND_MODE_BY_DEFAULT || S.features.handsFree;
+// A student who types (hearing profile, "Typing") never has the microphone on.
+const listensForCommands = () => !S.features?.typingFirst && (COMMAND_MODE_BY_DEFAULT || S.features.handsFree);
 
 const speaker = new Speaker();
 speaker.rate = Number(localStorage.getItem('pe_rate')) || 1;
 let rec;
 let timer;
+let proctor = null; // full-screen lock during the exam (not in practice sessions)
 
 // ---------------------------------------------------------------- startup
 
@@ -87,6 +90,22 @@ async function init() {
     onError: handleRecognitionError,
   });
 
+  proctor = createProctor({
+    token,
+    // Practice sessions stay relaxed; the test harness can switch it off.
+    enabled: data.session.mode !== 'practice' && !localStorage.getItem('pe_test_no_proctor'),
+    isRunning: () => S.begun && S.status === 'active',
+    onLock: () => {
+      speaker.cancel();
+      rec?.suspend();
+    },
+    onUnlock: () => {
+      rec?.resume();
+      $('#speak-btn').focus();
+    },
+    speak: (text) => speaker.speak(text, { lang: 'en-IN' }),
+  });
+
   timer = new ExamTimer({ onTick: renderTimer, onWarning: timeWarning, onExpire: () => pollStatus() });
   timer.sync(data.timing, S.status);
 
@@ -98,6 +117,7 @@ async function init() {
   if (S.status === 'submitted' || S.status === 'ended') return showDone(S.status, data.session.endReason, false);
 
   $('#begin-student').textContent = `${data.exam.title} · ${data.session.studentIdentifier}`;
+  await faceGate(); // the right student must be in front of the camera before the exam opens
   $('#begin-overlay').hidden = false;
   $('#begin-btn').focus();
   offerVoiceBegin();
@@ -115,9 +135,31 @@ function fatal(text) {
   $('#fatal-overlay').hidden = false;
 }
 
+/** A beep, plus a screen flash and vibration for students who cannot hear it (hearing profile). */
+function cue(opts = {}) {
+  beep(opts);
+  if (!S.features?.visualAlerts) return;
+  const strong = (opts.times || 1) > 1;
+  const f = $('#screen-flash');
+  f.className = 'screen-flash';
+  void f.offsetWidth; // restart the animation
+  f.classList.add(strong ? 'strong' : 'on');
+  vibrate(strong ? [200, 120, 200, 120, 200] : [80]);
+}
+
+/** Simple mode: short instructions with only the few commands it needs. */
+const SIMPLE_HOWTO = 'Say Hey, start, to answer. Say Hey, next, for the next question. Say Hey, help, if you need help.';
+/** Typing (hearing profile): no voice needed at all. */
+const TYPING_HOWTO = 'Type your answer in the box. Use the buttons below to move between questions, call your helper, or submit.';
+
 function applyProfile() {
   const f = S.features;
   const b = document.body.classList;
+  b.toggle('f-simple', Boolean(f.simpleMode));
+  b.toggle('f-typing', Boolean(f.typingFirst));
+  if (f.typingFirst) f.touchEditing = true; // typing needs an editable answer box
+  b.toggle('f-captions', Boolean(f.captions));
+  if (f.slowSpeech && !localStorage.getItem('pe_rate')) speaker.rate = 0.8;
   b.toggle('f-big-speak', f.bigSpeakButton);
   b.toggle('f-large-text', f.largeText);
   b.toggle('f-large-buttons', f.largeButtons);
@@ -201,6 +243,10 @@ const buffer = () => S.buffers.get(question().id);
 async function say(text, { lang = uiLang(), highlight = false, remember = true } = {}) {
   if (!text) return;
   $('#assistant-says').textContent = text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  if (S.features?.captions) {
+    $('#caption-bar').textContent = text;
+    $('#caption-bar').hidden = false;
+  }
   if (remember) S.lastSpoken = { text, lang };
   const gen = ++S.sayGen;
   S.speaking = true;
@@ -478,6 +524,7 @@ const resultIsAnswerLanguage = () => resultLang === S.lang;
 
 function handleInterim(text, lang = 'en-IN') {
   resultLang = lang;
+  if (proctor?.locked) return;
   $('#interim').textContent = text;
   if (!text || !S.begun || S.status !== 'active' || S.awaitingConfirm || S.expectCommand) return;
   if (S.instant && Date.now() - S.instant.at < INSTANT_TTL_MS) return; // already acted on this utterance
@@ -498,6 +545,7 @@ function appendAnswer(text) {
 
 function handleSpeech(text, confidence, lang = 'en-IN') {
   resultLang = lang;
+  if (proctor?.locked) return;
   if (!S.begun || S.status !== 'active') return;
   const { dictation, commands, wakeOnly } = S.parser.split(text);
 
@@ -626,7 +674,7 @@ function toggleDictation() {
   if (S.dictating) {
     S.dictating = false;
     syncRecognitionLang();
-    beep({ times: 1, freq: 520 });
+    cue({ times: 1, freq: 520 });
     if (!listensForCommands()) rec.stop();
   } else {
     S.dictating = true;
@@ -636,7 +684,7 @@ function toggleDictation() {
       syncRecognitionLang();
       return;
     }
-    beep({ times: 1, freq: 1040 });
+    cue({ times: 1, freq: 1040 });
   }
   updateListenState();
 }
@@ -647,7 +695,7 @@ function commandButton() {
   stopSpeaking();
   if (!rec.wanted && !rec.start()) return;
   beginExpectCommand();
-  beep({ times: 1, freq: 1040 });
+  cue({ times: 1, freq: 1040 });
 }
 
 // ---------------------------------------------------------------- commands
@@ -674,7 +722,7 @@ const ACTIONS = {
     S.dictating = true;
     syncRecognitionLang(); // listen in the student's language for the answer
     if (!rec.wanted) rec.start();
-    beep({ times: 1, freq: 1040 });
+    cue({ times: 1, freq: 1040 });
     vibrate([60]);
     updateListenState();
     $('#assistant-says').textContent = msg('dictationOn');
@@ -683,7 +731,7 @@ const ACTIONS = {
     S.dictating = false;
     syncRecognitionLang(); // back to English: only commands are expected now
     if (!listensForCommands()) rec.stop();
-    beep({ times: 1, freq: 520 });
+    cue({ times: 1, freq: 520 });
     vibrate([60]);
     updateListenState();
     $('#assistant-says').textContent = msg('dictationOff');
@@ -860,7 +908,7 @@ async function requestHelp() {
     await api('POST', '/api/student/help', {}, { token });
     S.helpState = 'pending';
     renderHelp();
-    beep({ times: 3 });
+    cue({ times: 3 });
     vibrate();
     document.body.classList.add('flash-alert');
     setTimeout(() => document.body.classList.remove('flash-alert'), 2200);
@@ -917,6 +965,8 @@ async function doSubmit() {
 
 function showDone(status, reason, speak) {
   S.status = status;
+  proctor?.release(); // the full-screen lock ends with the exam
+  stopFaceWatch();
   S.dictating = false;
   rec?.stop();
   timer?.stop();
@@ -938,7 +988,7 @@ function timeWarning(sec) {
   const key = sec === 600 ? 'warn10' : sec === 300 ? 'warn5' : 'warn1';
   showBanner(S.enPack.messages[key] === msg(key) ? msg(key) : `${msg(key)} (${S.enPack.messages[key]})`, 'warn');
   vibrate([300, 150, 300]);
-  beep({ times: 2, freq: 660 });
+  cue({ times: 2, freq: 660 });
   if (S.features.spokenTimer) say(msg(key));
 }
 
@@ -1059,6 +1109,7 @@ function stopVoiceBegin() {
 async function begin() {
   if (S.begun) return; // tap and voice can both arrive
   stopVoiceBegin();
+  proctor?.enter();
   speaker.cancel();
   unlockAudio();
   S.begun = true;
@@ -1077,11 +1128,180 @@ async function begin() {
   startExamFlow();
 }
 
+// ---------------------------------------------------------------- face check before the exam opens
+const GATE_TRIES = 6; // about 15 seconds of looking for a matching face
+const GATE_EVERY_MS = 2500;
+
+/**
+ * For a student with a registered photo: open the camera and compare the live face with it. The exam
+ * opens only when it matches. If it does not, the student is asked to check with the helper, who can
+ * try again or (after checking in person) let them in with the helper PIN. Every result is logged.
+ */
+function faceGate() {
+  if (!S.data.faceRegistered || S.data.session.mode === 'practice') return Promise.resolve();
+  return new Promise((resolve) => {
+    const gate = $('#face-gate');
+    const status = $('#gate-status');
+    const video = $('#gate-cam');
+    let stream = null;
+    let face = null;
+    const done = () => {
+      stream?.getTracks().forEach((t) => t.stop());
+      gate.hidden = true;
+      resolve();
+    };
+    const fail = (text) => {
+      status.textContent = text;
+      gate.classList.add('problem');
+      $('#gate-retry').hidden = false;
+      $('#gate-helper').hidden = false;
+      $('#gate-retry').focus();
+    };
+    const run = async () => {
+      gate.classList.remove('problem');
+      $('#gate-retry').hidden = true;
+      $('#gate-helper').hidden = true;
+      try {
+        if (!stream) {
+          face = await import('./face.js');
+          stream = await face.startCamera(video);
+        }
+        status.textContent = 'Loading…';
+        await face.loadFaceEngine();
+      } catch {
+        api('POST', '/api/student/face', { count: 0 }, { token }).catch(() => {});
+        return fail('The camera could not be opened. Please check with your helper.');
+      }
+      let mismatches = 0;
+      for (let i = 0; i < GATE_TRIES; i++) {
+        status.textContent = 'Look straight at the camera…';
+        const { count, descriptor } = await face.describeFaces(video).catch(() => ({ count: 0, descriptor: null }));
+        const { result } = await api('POST', '/api/student/face', { count, descriptor }, { token }).catch(() => ({ result: null }));
+        if (result === 'match' || result === 'not_registered' || result === 'closed') {
+          status.textContent = '✓ Face matched.';
+          await new Promise((r) => setTimeout(r, 700));
+          return done();
+        }
+        if (result === 'mismatch' && ++mismatches >= 2) break; // twice in a row: not the registered student
+        status.textContent = result === 'multiple' ? 'Only the student should be in front of the camera.' : result === 'mismatch' ? 'Checking again – look straight at the camera.' : 'No face seen – move closer and look at the camera.';
+        await new Promise((r) => setTimeout(r, GATE_EVERY_MS));
+      }
+      fail(mismatches >= 2 ? 'Your face does not match the registered photo. Please check with your helper.' : 'Your face could not be checked. Please check with your helper.');
+    };
+    $('#gate-retry').onclick = run;
+    $('#gate-helper').onsubmit = async (e) => {
+      e.preventDefault();
+      const pin = $('#gate-pin').value.trim();
+      const err = $('#gate-pin-error');
+      err.hidden = true;
+      try {
+        await api('POST', '/api/student/helper-action', { action: 'face_override', pin }, { token });
+        done();
+      } catch (ex) {
+        err.textContent = ex.status === 403 ? 'Incorrect PIN.' : ex.message;
+        err.hidden = false;
+      }
+    };
+    gate.hidden = false;
+    run();
+  });
+}
+
+// ---------------------------------------------------------------- face check during the exam
+const FACE_EVERY_MS = 30_000;
+const FACE_NOTES = {
+  no_face: 'Please keep your face in view of the camera.',
+  multiple: 'Only you should be in front of the camera.',
+  mismatch: 'Your face could not be matched. Your helper has been told.',
+};
+const faceWatch = { stream: null, timer: null };
+
+/** Start the camera and check the face now and every 30 seconds (results are logged on the server). */
+async function startFaceWatch() {
+  if (!S.data.faceRegistered || faceWatch.timer) return;
+  const box = $('#face-watch');
+  const video = $('#face-cam');
+  try {
+    const face = await import('./face.js');
+    faceWatch.stream = await face.startCamera(video);
+    box.hidden = false;
+    await face.loadFaceEngine();
+    const check = async () => {
+      if (S.status !== 'active' || !faceWatch.stream) return;
+      const { count, descriptor } = await face.describeFaces(video).catch(() => ({ count: 0, descriptor: null }));
+      const { result } = await api('POST', '/api/student/face', { count, descriptor }, { token }).catch(() => ({ result: null }));
+      const note = FACE_NOTES[result] || '';
+      $('#face-note').textContent = note;
+      box.classList.toggle('problem', Boolean(note));
+    };
+    await check();
+    faceWatch.timer = setInterval(check, FACE_EVERY_MS);
+    if (localStorage.getItem('pe_test_camera')) window.__faceCheckNow = check; // for the automated test
+  } catch {
+    // No camera (or permission refused): tell the server, which logs it for the helper.
+    api('POST', '/api/student/face', { count: 0 }, { token }).catch(() => {});
+  }
+}
+
+function stopFaceWatch() {
+  clearInterval(faceWatch.timer);
+  faceWatch.timer = null;
+  faceWatch.stream?.getTracks().forEach((t) => t.stop());
+  faceWatch.stream = null;
+  $('#face-watch').hidden = true;
+}
+
+/**
+ * Hearing profile: the student chooses to type or speak (remembered on this device for this exam).
+ * Typing keeps the microphone off; the cursor waits in the answer box for the laptop keyboard.
+ */
+function chooseAnswerMode() {
+  const saved = localStorage.getItem(`sv_mode_${token}`);
+  if (saved) return Promise.resolve(saved);
+  return new Promise((resolve) => {
+    $('#mode-overlay').hidden = false;
+    $('#mode-type').focus();
+    let voice = null;
+    const pick = (mode) => {
+      if ($('#mode-overlay').hidden) return; // a click and a voice command can both arrive
+      $('#mode-overlay').hidden = true;
+      voice?.dispose ? voice.dispose() : voice?.stop();
+      voice = null;
+      localStorage.setItem(`sv_mode_${token}`, mode);
+      resolve(mode);
+    };
+    $('#mode-type').onclick = () => pick('type');
+    $('#mode-speak').onclick = () => pick('speak');
+    // Or by voice: "Hey, type" / "Hey, speak" (English commands, like the others).
+    if (!recognitionSupported) return;
+    const heard = (t) => {
+      for (const c of S.parser.split(t).commands) {
+        if (/\b(type|typing|keyboard)\b/i.test(c)) return pick('type');
+        if (/\b(speak|speaking|voice|talk)\b/i.test(c)) return pick('speak');
+      }
+    };
+    voice = new Recognizer({ lang: 'en-IN', onFinal: heard, onInterim: heard, onError: () => {} });
+    voice.start();
+  });
+}
+
+function setAnswerMode(mode) {
+  S.features.typingFirst = mode === 'type';
+  applyProfile();
+  const sw = $('#mode-switch');
+  sw.hidden = false;
+  sw.textContent = mode === 'type' ? '🎤 Speak instead' : '⌨️ Type instead';
+}
+
 async function startExamFlow() {
   S.started = true;
+  if (S.features.captions) setAnswerMode(await chooseAnswerMode());
+  await Promise.race([startFaceWatch(), new Promise((r) => setTimeout(r, 8000))]);
   $('#speak-btn').focus();
-  const intro = `${msg('welcome')} ${msg(S.features.handsFree ? 'howToHandsFree' : 'howTo')}`;
+  const intro = `${msg('welcome')} ${S.features.typingFirst ? TYPING_HOWTO : S.features.simpleMode ? SIMPLE_HOWTO : msg(S.features.handsFree ? 'howToHandsFree' : 'howTo')}`;
+  if (S.features.typingFirst) $('#answer').focus();
   if (listensForCommands()) rec.start(); // listen for the wake word straight away
+  setTimeout(() => proctor?.arm(), 2500); // after any microphone permission prompt
   await say(intro);
   if (S.features.autoReadQuestion) await readQuestion();
 }
@@ -1164,10 +1384,22 @@ function bindUi() {
   });
 
   // Space bar toggles speaking (desktop), Escape stops the app talking.
+  $('#mode-switch').addEventListener('click', () => {
+    const toType = !S.features.typingFirst;
+    localStorage.setItem(`sv_mode_${token}`, toType ? 'type' : 'speak');
+    setAnswerMode(toType ? 'type' : 'speak');
+    if (toType) {
+      S.dictating = false;
+      rec?.stop();
+      $('#answer').focus();
+    } else if (listensForCommands()) rec?.start();
+    updateListenState();
+  });
+
   document.addEventListener('keydown', (e) => {
     const typing = e.target.closest('textarea, input, select, dialog');
     if (e.key === 'Escape' && S.speaking) stopSpeaking();
-    if (e.code === 'Space' && !typing && !e.target.closest('button') && S.begun) {
+    if (e.code === 'Space' && !typing && !e.target.closest('button') && S.begun && !S.features.typingFirst) {
       e.preventDefault();
       toggleDictation();
     }

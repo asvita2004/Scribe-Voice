@@ -19,6 +19,9 @@
       <nav aria-label="Main">
         <a href="/dashboard.html">Exam room</a>
         <a href="/setup.html" aria-current="page">New student</a>
+        <a href="/register.html">Students</a>
+        <a href="/teacher.html">Question papers</a>
+        <a href="/board.html">Lock board paper</a>
         <button type="button" id="logout">Log out</button>
       </nav>
     </div>
@@ -43,9 +46,10 @@
 
       <fieldset class="field">
         <legend>Condition (choose one or more)</legend>
-        <span class="hint" id="profile-hint">The screen and voice features adapt to these. Two more profiles are planned for the next phase.</span>
+        <span class="hint" id="profile-hint">The screen and voice features adapt to these automatically. Tick every condition that applies.</span>
         <div id="profiles" class="choice-grid" aria-describedby="profile-hint"></div>
       </fieldset>
+
 
       <div class="grid grid-2">
         <div class="field">
@@ -89,6 +93,11 @@
         <a class="btn btn-ghost" href="/dashboard.html">Back to exam room</a>
         <button type="button" class="btn btn-ghost" id="another">Set up another student</button>
       </div>
+      <details class="kiosk-box">
+        <summary>Lock this laptop to the exam (kiosk mode)</summary>
+        <p class="small">The exam already stays in full screen and reports any exit. For a full lockdown on a Windows laptop, download the launcher, close all browser windows, then double-click it: the exam opens in Chrome or Edge with no tabs, address bar or other windows. On an Android phone, use <b>Settings → Security → App pinning</b> instead.</p>
+        <button type="button" class="btn btn-secondary" id="kiosk-download">Download kiosk launcher (Windows)</button>
+      </details>
     </section>
   </main>
 

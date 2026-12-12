@@ -14,11 +14,13 @@ import { createPaperService } from './services/paperService.js';
 import { createWisprService } from './services/wispr.js';
 import { createVoiceService } from './services/voice.js';
 import { createIntentService } from './services/intent.js';
+import { createFaceService } from './services/faceService.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import { asyncHandler } from './util.js';
 import { createHelperRouter } from './routes/helper.js';
 import { createStudentRouter } from './routes/student.js';
 import { createPaperRouter } from './routes/papers.js';
+import { createBoardRouter } from './routes/board.js';
 import { LANGUAGES } from '../public/js/languages.js';
 import { PROFILES } from '../public/js/profiles.js';
 
@@ -33,6 +35,7 @@ export function createApp(db, config) {
     papers: createPaperService(db),
     wispr: createWisprService({ apiKey: config.wisprApiKey, apiUrl: config.wisprApiUrl }),
     verifyPin: createPinVerifier(db),
+    faces: createFaceService(db),
     // Natural voice commands ("Hey, start the exam"): a language model picks the action. Same Sarvam key.
     intent: createIntentService({ apiKey: config.sarvamApiKey || '', fetchImpl: config.intentFetch }),
     // Document reading (OCR) for uploaded question papers uses the same Sarvam key.
@@ -102,13 +105,22 @@ export function createApp(db, config) {
 
   // Student routes are token-authenticated and do not need the cookie session.
   api.use('/student', createStudentRouter(services));
-  api.use('/auth', sessionMiddleware, createAuthRouter(db, { loginMaxPerMinute: config.loginMaxPerMinute ?? 10 }));
+  api.use('/auth', sessionMiddleware, createAuthRouter(db, { loginMaxPerMinute: config.loginMaxPerMinute ?? 10, faces: services.faces }));
   api.use('/helper', sessionMiddleware, createHelperRouter(services));
   api.use('/papers', sessionMiddleware, createPaperRouter(services));
+  api.use('/board', sessionMiddleware, createBoardRouter(services));
 
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
 
   app.use('/api', api);
+
+  // Face recognition engine (runs in the browser, on the device: faces are never sent to another company).
+  const faceApi = path.join(config.root, 'node_modules', '@vladmandic', 'face-api');
+  app.use('/vendor/face-api/model', express.static(path.join(faceApi, 'model'), { index: false, maxAge: '7d' }));
+  // QR codes: read with the camera (jsQR, Apache-2.0) and drawn on the board page (qrcode-generator, MIT).
+  app.get('/vendor/jsqr.js', (req, res) => res.sendFile(path.join(config.root, 'node_modules', 'jsqr', 'dist', 'jsQR.js'), { maxAge: '7d' }));
+  app.get('/vendor/qrcode.js', (req, res) => res.sendFile(path.join(config.root, 'node_modules', 'qrcode-generator', 'qrcode.js'), { maxAge: '7d' }));
+  app.get('/vendor/face-api/face-api.esm.js', (req, res) => res.sendFile(path.join(faceApi, 'dist', 'face-api.esm.js'), { maxAge: '7d' }));
 
   app.use(
     express.static(path.join(config.root, 'public'), {
@@ -125,7 +137,7 @@ export function createApp(db, config) {
     const status = err.status || err.statusCode || 500;
     if (status >= 500 && ![501, 503, 504].includes(status)) console.error(err); // 501/503/504: optional services, logged where they fail
     const message = status >= 500 ? 'Something went wrong on the server. Please try again.' : err.message;
-    if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
+    if (req.path.startsWith('/api/')) return res.status(status).json(err.code ? { error: message, code: err.code } : { error: message });
     res.status(status).type('text').send(message);
   });
 

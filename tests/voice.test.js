@@ -224,6 +224,17 @@ test('profiles merge for students with more than one condition', () => {
   assert.equal(vm.features.handsFree, true);
   assert.equal(vm.features.bigSpeakButton, true);
   assert.equal(vm.features.highContrast, true);
-  assert.deepEqual(resolveProfile(['hearing']).ids, []); // phase 2 profile ignored
+  assert.deepEqual(resolveProfile(['telepathy']).ids, []); // unknown profiles are ignored
+  // Hearing: captions, screen flashes and typing. Intellectual: simple mode, slower reading.
+  const hr = resolveProfile(['hearing']).features;
+  assert.ok(hr.captions && hr.visualAlerts && hr.touchEditing);
+  const sm = resolveProfile(['intellectual']).features;
+  assert.ok(sm.simpleMode && sm.slowSpeech && sm.autoReadQuestion && sm.largeText);
+  // Hearing + visual together: captions and high contrast both on.
+  const hv = resolveProfile(['hearing', 'visual']).features;
+  assert.ok(hv.captions && hv.highContrast && hv.autoReadQuestion);
+  // Hearing + "Typing": answers are typed (chosen by the helper).
+  assert.equal(resolveProfile(['hearing'], { typingFirst: true }).features.typingFirst, true);
+  assert.equal(resolveProfile(['hearing']).features.typingFirst, false);
   assert.equal(resolveProfile(['motor'], { handsFree: false }).features.handsFree, false);
 });

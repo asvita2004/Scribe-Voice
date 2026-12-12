@@ -18,6 +18,11 @@ export const FEATURE_DEFAULTS = Object.freeze({
   autoScroll: false,       // keep the latest dictated text in view
   spokenFeedback: true,    // speak confirmations after commands (always on for every profile; not read by the exam page yet)
   spokenTimer: true,       // speak the 10 / 5 / 1 minute warnings
+  simpleMode: false,       // a few big picture buttons, extra controls hidden, simple instructions
+  slowSpeech: false,       // read aloud more slowly
+  captions: false,         // everything the app says is also shown as large captions
+  visualAlerts: false,     // beeps and warnings also flash the screen and vibrate
+  typingFirst: false,      // answers are typed, not spoken (chosen for students whose speech is hard to recognise)
 });
 
 export const PROFILES = Object.freeze({
@@ -52,20 +57,20 @@ export const PROFILES = Object.freeze({
   intellectual: {
     id: 'intellectual',
     phase: 2,
-    available: false,
+    available: true,
     label: 'Intellectual disability (Simple mode)',
-    short: 'Planned for phase 2',
-    description: 'One question at a time, three commands, picture buttons. Not available in this version.',
-    features: {},
+    short: 'Learns best with fewer steps',
+    description: 'One question at a time in very large text, four big picture buttons (Next, Hear again, Help, Finish), slower reading and a few simple commands.',
+    features: { simpleMode: true, autoReadQuestion: true, bigSpeakButton: true, largeText: true, largeButtons: true, slowSpeech: true },
   },
   hearing: {
     id: 'hearing',
     phase: 2,
-    available: false,
-    label: 'Hearing (combination option)',
-    short: 'Planned for phase 2',
-    description: 'All audio shown as text, flash and vibration timer. Not available in this version.',
-    features: {},
+    available: true,
+    label: 'Hearing impairment',
+    short: 'Deaf or hard of hearing',
+    description: 'Everything the app says is shown as large captions; beeps and time warnings flash the screen and vibrate. Answer by voice or by typing.',
+    features: { captions: true, visualAlerts: true, touchEditing: true },
   },
 });
 
@@ -74,7 +79,7 @@ export const AVAILABLE_PROFILE_IDS = Object.values(PROFILES)
   .map((p) => p.id);
 
 /** Options a helper may set per student on top of the profile presets. */
-export const OPTION_KEYS = ['highContrast', 'largeText', 'largeButtons', 'handsFree'];
+export const OPTION_KEYS = ['highContrast', 'largeText', 'largeButtons', 'handsFree', 'typingFirst'];
 
 /**
  * Merge one or more profiles (a student may have more than one condition) plus helper options.

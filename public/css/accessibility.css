@@ -78,6 +78,8 @@
   display: grid; place-items: center; padding: 1.5rem; text-align: center;
 }
 .overlay[hidden] { display: none; }
+.lock-overlay { z-index: 200; }
+.lock-overlay .panel { border: 4px solid var(--danger, #b42318); }
 .overlay .panel { max-width: 560px; display: grid; gap: 1rem; justify-items: center; }
 .overlay h1 { font-size: 1.8rem; }
 .begin-btn { width: min(420px, 100%); min-height: 40vh; font-size: 1.6rem; border-radius: 24px; }
@@ -164,3 +166,59 @@ body.flash-alert { animation: flash 0.5s 4; }
 .question-card .q-options .opt-label { font-weight: 700; margin-right: 0.5rem; }
 .f-large-text .question-card .q-options { font-size: 1.55rem; }
 .f-high-contrast .question-card .q-options li { border-color: #fff; }
+
+/* ---------- Simple mode (intellectual disability) ---------- */
+.simple-bar { display: none; }
+.f-simple .simple-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+.f-simple .controls-group-title, .f-simple .controls, .f-simple .commands, .f-simple #cmd-btn, .f-simple .q-options + .row .small { display: none; }
+.simple-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem;
+  min-height: 150px; font: inherit; font-size: 1.6rem; font-weight: 700; cursor: pointer;
+  background: var(--surface); color: var(--ink); border: 3px solid var(--line); border-radius: 20px;
+}
+.simple-btn .simple-icon { font-size: 3.2rem; line-height: 1; }
+.simple-btn:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+.f-simple .question-card .q-text { font-size: 2.1rem; line-height: 1.45; }
+
+/* ---------- Hearing: captions and screen flashes ---------- */
+.caption-bar {
+  position: sticky; top: 64px; z-index: 25; margin: 0 0 0.5rem;
+  background: #10203a; color: #fff; font-size: 1.6rem; font-weight: 600; line-height: 1.4;
+  padding: 0.9rem 1.2rem; border-radius: 12px; border-left: 8px solid #ffd400;
+}
+.caption-bar[hidden] { display: none; }
+.screen-flash { position: fixed; inset: 0; pointer-events: none; z-index: 150; opacity: 0; box-shadow: inset 0 0 0 18px #ffd400; }
+.screen-flash.on { animation: screen-flash 0.45s ease-out 1; }
+.screen-flash.strong { animation: screen-flash 0.45s ease-out 3; box-shadow: inset 0 0 0 26px #ff6b5b; }
+@keyframes screen-flash { from { opacity: 1; } to { opacity: 0; } }
+.f-simple .answer-box { min-height: 6.5rem; height: 6.5rem; }
+.f-simple .question-card .row .btn { display: none; } /* "Hear again" is a picture button */
+.f-captions #assistant-says { display: none; } /* the caption bar shows it in full */
+
+/* ---------- Hearing, "Typing": the answer box comes first, no microphone ---------- */
+.f-typing .speak-zone { display: none; }
+.f-typing .answer-box { min-height: 16rem; font-size: 1.3rem; line-height: 1.6; }
+.f-typing .answer-card { border: 3px solid var(--primary); }
+
+/* Hearing: the student's choice at the start */
+.mode-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem; }
+.mode-btn { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; min-height: 170px; padding: 1rem; font: inherit; font-size: 1.6rem; font-weight: 700; cursor: pointer; background: var(--surface); color: var(--ink); border: 3px solid var(--line); border-radius: 18px; }
+.mode-btn small { font-size: 1rem; font-weight: 500; color: var(--muted); }
+.mode-btn .mode-icon { font-size: 3rem; line-height: 1; }
+.mode-btn:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+
+/* Face check preview (bottom corner) */
+.face-watch { position: fixed; right: 12px; bottom: 12px; z-index: 40; width: 132px; background: var(--surface); border: 2px solid var(--line); border-radius: 12px; overflow: hidden; }
+.face-watch video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); background: #10203a; }
+.face-watch p { margin: 0; padding: 4px 6px; font-size: 0.8rem; line-height: 1.3; }
+.face-watch p:empty { display: none; }
+.face-watch.problem { border-color: var(--danger, #b42318); }
+.face-watch.problem p { background: var(--danger, #b42318); color: #fff; }
+
+/* Face check before the exam opens */
+.gate-cam { width: min(360px, 80vw); aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); border-radius: 16px; background: #10203a; border: 4px solid var(--line); }
+#face-gate.problem .gate-cam { border-color: var(--danger, #b42318); }
+.gate-status { font-size: 1.3rem; font-weight: 700; margin: 0; }
+#face-gate.problem .gate-status { color: var(--danger, #b42318); }
+.gate-helper { display: grid; gap: 0.5rem; justify-items: center; margin-top: 0.5rem; }
+.gate-helper input { width: 10rem; text-align: center; }

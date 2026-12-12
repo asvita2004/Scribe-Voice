@@ -6,3 +6,4 @@ data/*.db-*
 .e2e-shots/
 data/tts-cache/
 *.log
+.e2e-tmp*/

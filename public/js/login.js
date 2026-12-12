@@ -8,7 +8,7 @@ const err = $('#login-error');
 const fromTour = /tour=1/.test(new URLSearchParams(location.search).get('next') || '');
 if (!fromTour) {
   api('GET', '/api/auth/me')
-    .then(({ user }) => go(user))
+    .then((me) => go(me.user))
     .catch(() => {});
 }
 
@@ -16,7 +16,7 @@ api('GET', '/api/config')
   .then((cfg) => {
     if (cfg.demo) {
       const box = $('#demo-hint');
-      for (const role of ['teacher', 'helper']) {
+      for (const role of ['helper']) {
         const row = $(`#demo-${role}`);
         row.querySelector('.demo-user').textContent = cfg.demo[role];
         row.querySelector('.demo-pass').textContent = cfg.demo.password || '(see README)';
@@ -31,9 +31,8 @@ api('GET', '/api/config')
         $('#demo-pin').hidden = false;
         $('#demo-pin code').textContent = cfg.demo.pin;
       }
-      $('#demo-note').textContent = 'Teacher: question papers. Helper: the exam room – set up students and watch them write.';
-      // Coming from the start page as a teacher or helper: show that row first.
-      if (/teacher\.html/.test(next() || '')) $('#demo-teacher').classList.add('demo-pick');
+      $('#demo-note').textContent = 'The helper makes question papers, registers students and runs the exam room.';
+      // Coming from the start page's Helper button: show that row first.
       if (/dashboard\.html/.test(next() || '')) $('#demo-helper').classList.add('demo-pick');
       box.hidden = false;
       document.dispatchEvent(new CustomEvent('demo-ready'));
