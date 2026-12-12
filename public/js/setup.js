@@ -92,6 +92,10 @@ form.addEventListener('submit', async (e) => {
     created = session;
     $('#created-title').textContent = mode === 'practice' ? 'Practice session ready' : 'Session ready';
     $('#created-code').textContent = session.joinCode;
+    // Exam sessions check the student's face – but only if their photo was registered under the same name.
+    const faceNote = $('#created-face');
+    faceNote.hidden = mode === 'practice' || session.faceRegistered;
+    faceNote.textContent = 'No face check for this student: no photo is registered under this name. To turn it on, register the photo on the Students page with the same name, then set up the student again.';
     $('#created-code').setAttribute('aria-label', `Code: ${session.joinCode.split('').join(' ')}`);
     form.hidden = true;
     $('#created').hidden = false;

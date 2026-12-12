@@ -26,7 +26,7 @@ export function createFaceService(db) {
          registered_by = excluded.registered_by, created_at = excluded.created_at`,
     ),
     remove: db.prepare('DELETE FROM face_profiles WHERE person_type = ? AND person_id = ?'),
-    findStudent: db.prepare('SELECT * FROM students WHERE school_id = ? AND identifier = ?'),
+    findStudent: db.prepare(`SELECT * FROM students WHERE school_id = ? AND identifier = ? COLLATE NOCASE ORDER BY (NOT EXISTS (SELECT 1 FROM face_profiles f WHERE f.person_type = 'student' AND f.person_id = students.id)), id LIMIT 1`),
     addStudent: db.prepare('INSERT INTO students (school_id, identifier, created_at) VALUES (?, ?, ?)'),
     assign: db.prepare('UPDATE students SET helper_id = ? WHERE id = ?'),
     student: db.prepare('SELECT * FROM students WHERE id = ? AND school_id = ?'),

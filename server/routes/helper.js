@@ -50,7 +50,7 @@ export function createHelperRouter(services) {
 
   router.post('/sessions', (req, res) => {
     const s = exams.create(req.user, req.body || {});
-    res.status(201).json({ session: { id: s.id, joinCode: s.join_code, status: s.status } });
+    res.status(201).json({ session: { id: s.id, joinCode: s.join_code, status: s.status, faceRegistered: services.faces.studentRegistered(s.student_id) } });
   });
 
   router.get('/sessions/:id', (req, res) => {

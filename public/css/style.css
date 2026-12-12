@@ -773,3 +773,11 @@ body.f-high-contrast { background: var(--bg); }
 }
 #code-say { margin-bottom: 0.75rem; }
 #code-heard { margin: 0 0 0.75rem; }
+
+/* Exam room: read-only question paper */
+.paper-dialog { width: min(760px, 100% - 2rem); }
+.paper-dialog .dialog-body { max-height: 70vh; overflow: auto; }
+.paper-instructions { white-space: pre-wrap; font-style: italic; }
+.paper-questions { padding-left: 1.4rem; display: grid; gap: 0.75rem; }
+.paper-q { margin: 0; white-space: pre-wrap; font-weight: 600; }
+.paper-options { margin: 0.3rem 0 0; padding-left: 1.4rem; }

@@ -122,6 +122,8 @@ export function createPaperService(db) {
       if (q.sessionCount.get(exam.id).n > 0) {
         throw conflict('This paper has already been used in an exam and cannot be changed. Duplicate it to make a new version.');
       }
+      // A published paper is what students will sit: it is view-only until it is unpublished.
+      if (exam.status === 'published') throw conflict('This paper is published, so it is view-only. Unpublish it first to change it.');
       const v = validate(body);
       db.transaction(() => {
         q.update.run(v.title, v.subject, v.language, v.durationMin, v.instructions, Date.now(), exam.id);

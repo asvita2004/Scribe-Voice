@@ -161,9 +161,12 @@ function fillForm(p) {
   $('#instructions').value = p.instructions || '';
   $('#questions').replaceChildren(...(p.questions?.length ? p.questions : [{ text: '', marks: '' }]).map((q) => questionRow(q)));
   renumber();
-  const locked = Boolean(p.inUse);
+  const locked = Boolean(p.inUse) || p.status === 'published';
   $('#locked-note').hidden = !locked;
-  for (const x of $('#paper-form').querySelectorAll('input, textarea, select, #add-q, #import-btn, #open-builder, .question-row button')) x.disabled = locked;
+  $('#locked-note').textContent = p.inUse
+    ? 'This paper has been used in an exam, so it is locked to protect students’ answers. Use "Duplicate" to make an editable copy.'
+    : 'This paper is published, so it is view-only – nobody can change a paper students are about to sit. To change it, press "Unpublish" first.';
+  for (const x of $('#paper-form').querySelectorAll('input, textarea, select, #add-q, #import-btn, #open-builder, #qr-btn, #pkg-btn, .question-row button')) x.disabled = locked;
   $('#save').hidden = locked;
   $('#publish').hidden = locked || p.status === 'published';
   $('#unpublish').hidden = p.status !== 'published';

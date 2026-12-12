@@ -100,6 +100,27 @@ test('students are registered in advance with consent, and their helper; the exa
   assert.equal(await check({ count: 1, descriptor: faceOf(5) }), 'not_registered');
 });
 
+test('the face check finds the student whatever the capital letters or spaces; the helper is told when there is no photo', async () => {
+  const h = client();
+  await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  const { staff } = (await h('GET', '/api/helper/students')).data;
+  const helper = staff.find((s) => s.role === 'helper');
+  assert.equal((await h('POST', '/api/helper/students', { identifier: 'Roll 777', descriptor: faceOf(7), helperId: helper.id, consent: true })).status, 201);
+  const papers = (await h('GET', '/api/helper/papers')).data.papers;
+  const paper = papers.find((p) => p.language === 'en-IN').id;
+  const mk = (studentIdentifier) => h('POST', '/api/helper/sessions', { studentIdentifier, profiles: ['dyslexia'], language: 'en-IN', examId: paper, durationMin: 30 });
+  const same = (await mk('  roll   777 ')).data.session;
+  assert.equal(same.faceRegistered, true, '"roll 777" is the registered "Roll 777"');
+  const other = (await mk('Roll 778')).data.session;
+  assert.equal(other.faceRegistered, false, 'no photo: the helper is told at once');
+  const cards = (await h('GET', '/api/helper/sessions')).data.sessions;
+  assert.equal(cards.find((x) => x.id === same.id).faceRegistered, true);
+  assert.equal(cards.find((x) => x.id === other.id).faceRegistered, false);
+  // Registering again under another spelling updates the same student, not a second one.
+  assert.equal((await h('POST', '/api/helper/students', { identifier: 'ROLL 777', descriptor: faceOf(7), helperId: helper.id, consent: true })).status, 201);
+  assert.equal((await h('GET', '/api/helper/students')).data.students.filter((s) => s.identifier.toLowerCase() === 'roll 777').length, 1);
+});
+
 test('the browser is allowed to use the camera (face check) and the microphone on this site', async () => {
   const policy = (await fetch(base + '/register.html')).headers.get('permissions-policy');
   assert.match(policy, /camera=\(self\)/);

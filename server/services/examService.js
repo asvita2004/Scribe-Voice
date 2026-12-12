@@ -28,7 +28,7 @@ export function createExamService(db, integrity) {
     exam: db.prepare('SELECT * FROM examinations WHERE id = ?'),
     questions: db.prepare('SELECT id, position, text, marks, type, options FROM examination_questions WHERE exam_id = ? ORDER BY position'),
     student: db.prepare('SELECT * FROM students WHERE id = ?'),
-    findStudent: db.prepare('SELECT id FROM students WHERE school_id = ? AND identifier = ?'),
+    findStudent: db.prepare(`SELECT id FROM students WHERE school_id = ? AND identifier = ? COLLATE NOCASE ORDER BY (NOT EXISTS (SELECT 1 FROM face_profiles f WHERE f.person_type = 'student' AND f.person_id = students.id)), id LIMIT 1`),
     addStudent: db.prepare('INSERT INTO students (school_id, identifier, created_at) VALUES (?, ?, ?)'),
     insert: db.prepare(
       `INSERT INTO exam_sessions (school_id, exam_id, student_id, helper_id, profiles, language, options, mode,
@@ -50,6 +50,7 @@ export function createExamService(db, integrity) {
          (SELECT COUNT(*) FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window')) AS proctor_exits,
          (SELECT event FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window', 'returned_to_exam') ORDER BY id DESC LIMIT 1) AS proctor_last,
          (SELECT MAX(created_at) FROM integrity_logs WHERE session_id = s.id AND event IN ('left_fullscreen', 'left_exam_window')) AS proctor_left_at,
+         EXISTS (SELECT 1 FROM face_profiles f WHERE f.person_type = 'student' AND f.person_id = s.student_id) AS face_registered,
          (SELECT event FROM integrity_logs WHERE session_id = s.id AND event IN ('face_verified', 'face_mismatch', 'face_missing', 'multiple_faces', 'face_not_registered') ORDER BY id DESC LIMIT 1) AS face_last
        FROM exam_sessions s
        JOIN students st ON st.id = s.student_id
@@ -264,6 +265,7 @@ export function createExamService(db, integrity) {
         studentIdentifier: student.identifier,
         endReason: s.end_reason,
         createdAt: s.created_at,
+        faceRegistered: Boolean(s.face_registered),
         startedAt: s.started_at,
         submittedAt: s.submitted_at,
         endedAt: s.ended_at,
@@ -291,6 +293,7 @@ export function createExamService(db, integrity) {
       return {
         id: s.id,
         studentIdentifier: s.student_identifier,
+        examId: s.exam_id,
         examTitle: s.exam_title,
         helperName: s.helper_name,
         profiles: JSON.parse(s.profiles),
@@ -312,6 +315,7 @@ export function createExamService(db, integrity) {
         },
         endReason: s.end_reason,
         createdAt: s.created_at,
+        faceRegistered: Boolean(s.face_registered),
       };
     });
   }

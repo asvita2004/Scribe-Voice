@@ -349,6 +349,17 @@ test('teacher builds, publishes and protects papers', async () => {
   assert.equal(created.data.paper.status, 'draft');
   assert.equal(created.data.paper.questions[1].marks, null);
   assert.equal((await t('POST', `/api/papers/${pid}/publish`, {})).data.paper.status, 'published');
+  // Published papers are view-only until unpublished.
+  const edit = { title: 'Maths quiz v2', language: 'ta-IN', durationMin: 20, questions: [{ text: 'இரண்டும் இரண்டும் எவ்வளவு?', marks: 2 }, { text: 'What is 3 x 3?' }] };
+  assert.equal((await t('PUT', `/api/papers/${pid}`, edit)).status, 409);
+  assert.equal((await t('GET', `/api/papers/${pid}`)).data.paper.title, 'Maths quiz', 'unchanged');
+  assert.equal((await t('POST', `/api/papers/${pid}/unpublish`, {})).data.paper.status, 'draft');
+  assert.equal((await t('PUT', `/api/papers/${pid}`, { ...edit, title: 'Maths quiz' })).status, 200, 'a draft can be changed');
+  assert.equal((await t('POST', `/api/papers/${pid}/publish`, {})).data.paper.status, 'published');
+  // The helper in the exam room can read the paper.
+  const helperView = await (await loggedInHelper())('GET', `/api/papers/${pid}`);
+  assert.equal(helperView.status, 200);
+  assert.equal(helperView.data.paper.questions.length, 2);
 
   // Used papers are frozen.
   const h = await loggedInHelper();

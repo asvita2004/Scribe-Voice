@@ -141,6 +141,33 @@ async function acknowledge(s) {
   }
 }
 
+/** The question paper this student is sitting – read only (no editing in the exam room). */
+async function showPaper(s) {
+  try {
+    const { paper } = await api('GET', `/api/papers/${s.examId}`);
+    $('#paper-title').textContent = paper.title;
+    const marks = paper.questions.reduce((t, q) => t + (Number(q.marks) || 0), 0);
+    $('#paper-meta').textContent = [paper.subject, languageLabel(paper.language), `${paper.durationMin} minutes`, `${paper.questions.length} questions`, marks ? `${marks} marks` : null]
+      .filter(Boolean)
+      .join(' · ');
+    $('#paper-instructions').hidden = !paper.instructions;
+    $('#paper-instructions').textContent = paper.instructions || '';
+    $('#paper-questions').replaceChildren(
+      ...paper.questions.map((q) =>
+        el(
+          'li',
+          {},
+          el('p', { class: 'paper-q' }, q.text, q.marks ? el('span', { class: 'muted small' }, ` (${q.marks} ${Number(q.marks) === 1 ? 'mark' : 'marks'})`) : null),
+          q.options?.length ? el('ol', { class: 'paper-options', type: 'a' }, ...q.options.map((o) => el('li', {}, o))) : null,
+        ),
+      ),
+    );
+    $('#paper-dialog').showModal();
+  } catch (e) {
+    toast(e.message, { error: true });
+  }
+}
+
 async function showLog(s) {
   try {
     const { log } = await api('GET', `/api/helper/sessions/${s.id}/log`);
@@ -218,6 +245,7 @@ function card(s) {
   if (running) actions.push(el('button', { class: 'btn btn-ghost btn-sm', onclick: () => act(s, 'end') }, 'End exam'));
   if (!running) actions.push(el('a', { class: 'btn btn-sm', href: `/sheet.html?session=${s.id}` }, 'Answer sheet'));
   actions.push(el('button', { class: 'btn btn-ghost btn-sm', onclick: () => showLog(s) }, 'Log'));
+  actions.push(el('button', { class: 'btn btn-ghost btn-sm', 'data-view-paper': '', onclick: () => showPaper(s) }, 'View paper'));
 
   const rem = remainingNow(s);
   return el(
@@ -248,6 +276,11 @@ function card(s) {
       ...s.profiles.map((p) => el('span', { class: 'chip' }, profileLabel(p))),
       el('span', { class: 'chip' }, languageLabel(s.language)),
       s.mode === 'practice' ? el('span', { class: 'chip' }, 'Practice') : null,
+      // Without a registered photo the exam opens without a face check – say so plainly.
+      s.mode !== 'practice' && !s.faceRegistered
+        ? el('span', { class: 'chip chip-ready', title: 'Register this student\'s photo on the Students page (same name) to turn on the face check.' }, '⚠ No face check – photo not registered')
+        : null,
+      s.mode !== 'practice' && s.faceRegistered ? el('span', { class: 'chip chip-active' }, '✓ Face check on') : null,
     ),
     el(
       'div',
