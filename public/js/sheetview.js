@@ -2,13 +2,16 @@
 import { optionLabel } from './languages.js';
 import { el, languageLabel, formatDateTime, formatDuration, END_REASONS } from './ui.js';
 import { renderFigure } from './figureview.js';
+import { BASE_MAPS, baseMapOf } from './basemaps.js';
 
 /** The question's picture; for map / drawing answers, with the grid and the student's marks on it. */
 function figureOf(q) {
-  const marked = q.answerKind === 'map' || q.answerKind === 'draw';
-  if (!q.figure && !marked) return null;
+  const base = q.figure ? null : baseMapOf(q.answer); // a built-in map the student opened ("Hey, India map")
+  const marked = Boolean(base) || q.answerKind === 'map' || q.answerKind === 'draw';
+  const picture = q.figure || (base ? BASE_MAPS[base].url : null);
+  if (!picture && !marked) return null;
   const box = el('div', { class: 'figure-box' });
-  renderFigure(box, { figure: q.figure, answer: marked ? q.answer : '', grid: marked, title: `Question ${q.number}${marked ? ' with the student’s marks' : ''}` });
+  renderFigure(box, { figure: picture, answer: marked ? q.answer : '', grid: marked, title: `Question ${q.number}${base ? ` – ${BASE_MAPS[base].name}` : ''}${marked ? ' with the student’s marks' : ''}` });
   return box;
 }
 

@@ -210,6 +210,34 @@ export function figureCommand(text, phrase, { mode = 'map', last = null } = {}) 
     return { text, say: `${items.length} marked. ${items.map(speakItem).join('. ')}.`, last };
   }
 
+  // name the last mark: "name it Chennai", "call it Chennai", "name that Delhi"; "rename Point 1 to Chennai"
+  if ((m = /^(?:name|call|label) (?:it|that|this|that one|this one|the point|the last one) (?:as |to )?(.+)$/.exec(p)) || (m = /^rename (?:it|that) (?:as |to )?(.+)$/.exec(p))) {
+    const i = last != null && items[last] ? last : items.length - 1;
+    if (i < 0 || !items[i]) return { text, say: 'Nothing is marked yet. Say, for example: point at D7.', last };
+    const it = items[i];
+    const old = it.name || it.t;
+    it.name = nameOf(m[1], it.t === 'pin' ? 'pin' : 'label');
+    return done(`${old} is now called ${it.name}.`, i);
+  }
+  if ((m = /^rename (.+?) (?:to|as) (.+)$/.exec(p))) {
+    const i = findItem(items, m[1]);
+    if (i < 0) return null;
+    const old = items[i].name;
+    items[i].name = nameOf(m[2], items[i].t === 'pin' ? 'pin' : 'label');
+    return done(`${old} is now called ${items[i].name}.`, i);
+  }
+
+  // a mark without a name yet: "point at D7", "mark at top right of C3", "put a pin at E2" → "Point 1"
+  if ((m = /^(?:point|pointer|mark|pin|put a (?:pin|point|mark)|drop a pin|place a (?:pin|mark)) (?:at|to|on|in) (.+)$/.exec(p))) {
+    const place = parsePlace(m[1]);
+    if (place) {
+      let n = 1;
+      while (findItem(items, `point ${n}`) >= 0) n += 1;
+      items.push({ t: mode === 'draw' ? 'label' : 'pin', name: `Point ${n}`, ...place });
+      return done(`Point ${n} at ${describePlace(place.x, place.y)}. To name it, say: name it, and the place name.`, items.length - 1);
+    }
+  }
+
   // little moves: "little right", "move Chennai a little up", "more left", "right a bit"
   const words = p.split(' ');
   const dirIdx = words.findIndex((w) => DIRECTIONS[w]);

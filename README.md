@@ -57,7 +57,8 @@ and a demo school is created on first start.
 | Account | Username | Password | Helper PIN |
 |---|---|---|---|
 | Helper / invigilator | `helper` | `demo1234` | `2468` |
-| Teacher | `teacher` | `demo1234` | – |
+| Admin / exam board | `admin` | `demo1234` | `2468` |
+| Teacher (papers only) | `teacher` | `demo1234` | – |
 
 Change these with `DEMO_PASSWORD` / `DEMO_PIN` before the first start, or set `SEED_DEMO=false` for a real deployment.
 
@@ -171,6 +172,17 @@ How English commands work during a Tamil (or Hindi, Bengali…) answer:
 | Submit (then confirm) | Hey, submit → Hey, yes / Hey, cancel |
 | Repeat · list commands | Hey, repeat · Hey, list commands |
 | Start the exam (begin screen) | Hey, begin |
+| Open a built-in map (question without a picture) | Hey, world map · Hey, India map |
+| Mark places on a map | Hey, mark Chennai at D7 · Hey, point at D7 → Hey, name it Chennai · Hey, mark Delhi at top right of C3 |
+| Adjust marks | Hey, little right / up · Hey, more left · Hey, move Chennai to E7 · Hey, remove Chennai · Hey, read my marks |
+| Map guide · close the map | Hey, map help · Hey, close map (Hey, undo brings it back) |
+
+**Built-in maps.** Any question without its own picture can use an outline **World** or **India** map (no place
+names). The map has a grid of squares named A1 to H8, and each square has 9 spots. When a map opens, a short guide is
+spoken in the student's language: English, Tamil, Hindi, Bengali, Telugu or Marathi. The commands in the guide stay in
+English. The map and the marks are saved in the answer, so the answer sheet shows them. The maps are made from
+[Natural Earth](https://www.naturalearthdata.com) data (public domain), using India's official boundaries, by
+`scripts/make-maps.mjs`.
 
 ---
 
@@ -215,7 +227,7 @@ So that the right student writes the exam, each student's face is registered **a
 
 ## Helper lock (exam room)
 
-The helper is also the teacher: they upload the question paper, register students and run the exam room.
+**Roles.** The **helper** registers students and runs the exam room; question papers are **view only** for helpers (the server refuses any change). The **admin / exam board** makes the papers (upload, question builder, QR code, encrypted file), locks board papers, and on **Logs & sheets** (`/admin.html`) sees every student's exam log, the helpers' activity, and every answer sheet (open, or download as PDF).
 
 * While any student is writing, the helper's **Exam room is locked to full screen**. The menu and other pages are hidden, and closing or reloading the tab asks first.
 * If the helper leaves full screen or switches window, the room is covered (“Exams are running – press any key to go back”) and the exit is **written to the helper log** (*Helper log* button).

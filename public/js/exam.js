@@ -14,6 +14,7 @@ import { createProctor } from './proctor.js';
 import { mathify, speakMaths, isMathsSubject, needsHelp } from './maths.js';
 import { figureCommand, parseFigure, speakItem } from './grid.js';
 import { renderFigure } from './figureview.js';
+import { BASE_MAPS, baseMapOf, setBaseMap, withoutBaseMap, mapCommand, mapGuide, mapMessage } from './basemaps.js';
 
 const token = new URLSearchParams(location.search).get('t');
 const POLL_MS = 4000;
@@ -46,7 +47,9 @@ const S = {
 };
 
 // Figure questions: a picture with a grid; the student marks places (map) or draws (diagram) by voice.
-const figureMode = (q = question()) => (q.answerKind === 'map' || q.answerKind === 'draw' ? q.answerKind : null);
+// A question without a picture can get a built-in map: "Hey, world map" / "Hey, India map" (basemaps.js).
+const baseMap = (q = question()) => (q.figure ? null : baseMapOf(S.buffers.get(q.id)?.text));
+const figureMode = (q = question()) => (baseMap(q) ? 'map' : q.answerKind === 'map' || q.answerKind === 'draw' ? q.answerKind : null);
 const mathsOn = () => S.maths && !figureMode();
 
 /**
@@ -386,14 +389,6 @@ function renderQuestion() {
   $('#interim').textContent = '';
   S.figureLast = null;
   refreshFigure();
-  const mode = figureMode(q);
-  $('#figure-help').hidden = !mode;
-  $('#figure-help').textContent =
-    mode === 'map'
-      ? 'Mark places by voice: "Hey, mark Chennai at right side of D7". Then "Hey, little right / left / up / down", "Hey, move Chennai to E7", "Hey, remove Chennai", "Hey, read my marks".'
-      : mode === 'draw'
-        ? 'Draw by voice: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, draw line from B2 to D2", "Hey, draw circle at C3 big", "Hey, label C3 nucleus", "Hey, little right", "Hey, read my drawing".'
-        : '';
   $('#maths-chip').hidden = !mathsOn();
   $$('[data-action=prevQuestion]').forEach((b) => (b.disabled = S.index === 0));
   $$('[data-action=nextQuestion]').forEach((b) => (b.disabled = S.index === S.questions.length - 1));
@@ -404,9 +399,30 @@ function renderQuestion() {
 function refreshFigure() {
   const q = question();
   const box = $('#q-figure');
-  const show = Boolean(q.figure) || q.answerKind === 'draw';
+  const base = baseMap(q);
+  const picture = q.figure || (base ? BASE_MAPS[base].url : null);
+  const show = Boolean(picture) || q.answerKind === 'draw';
   box.hidden = !show;
-  if (show) renderFigure(box, { figure: q.figure, answer: figureMode(q) ? buffer().text : '', grid: Boolean(figureMode(q)), title: `Picture for question ${q.number}` });
+  if (show) renderFigure(box, { figure: picture, answer: figureMode(q) ? buffer().text : '', grid: Boolean(figureMode(q)), title: base ? BASE_MAPS[base].name : `Picture for question ${q.number}` });
+  updateFigureHelp();
+}
+
+const MAP_WORDS = /\bmaps?\b|வரைபட|नक्श|मानचित्र|নকশ|মানচিত্র|పటం|మ్యాప్|नकाश/iu;
+
+/** The line under the picture: how to mark or draw by voice (for a built-in map, in the student's language). */
+function updateFigureHelp() {
+  const q = question();
+  const mode = figureMode(q);
+  const help = $('#figure-help');
+  let text = '';
+  if (baseMap(q)) text = mapGuide(S.lang, baseMap(q)).slice(1).join(' ');
+  else if (mode === 'map') text = 'Mark places by voice: "Hey, mark Chennai at right side of D7", or "Hey, point at D7" then "Hey, name it Chennai". Then "Hey, little right / left / up / down", "Hey, move Chennai to E7", "Hey, remove Chennai", "Hey, read my marks".';
+  else if (mode === 'draw') text = 'Draw by voice: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, draw line from B2 to D2", "Hey, draw circle at C3 big", "Hey, label C3 nucleus", "Hey, little right", "Hey, read my drawing".';
+  else if (!q.figure && MAP_WORDS.test(q.text || '')) text = 'Need a map? Say "Hey, India map" or "Hey, world map". Say "Hey, map help" to hear how it works.';
+  help.hidden = !text;
+  help.textContent = text;
+  help.lang = baseMap(q) ? S.lang : 'en';
+  $('#maths-chip').hidden = !mathsOn(); // a map opened on a Maths paper: no maths symbols while marking
 }
 
 function highlightWord(charIndex) {
@@ -847,7 +863,7 @@ const ACTIONS = {
     return say(msg('undone'));
   },
   async readAnswer() {
-    const text = buffer().text.trim();
+    const text = withoutBaseMap(buffer().text).trim();
     if (!text) return say(msg('answerEmpty', { n: question().number }));
     await say(msg('answerIntro', { n: question().number }));
     if (figureMode()) {
@@ -972,7 +988,47 @@ async function figureVoice(phrase) {
   return true;
 }
 
+/** The built-in map's guide and messages are spoken in the student's language when a voice for it exists. */
+const guideLang = () => (speaker.hasVoice(S.lang) !== false ? S.lang : 'en-IN');
+
+/** "Hey, world map", "Hey, open India map", "Hey, close map", "Hey, map help". */
+async function mapVoice(phrase) {
+  if (S.awaitingConfirm) return false;
+  const c = mapCommand(phrase || '');
+  if (!c) return false;
+  const q = question();
+  const lang = guideLang();
+  const tell = (text) => say(text, { lang });
+  if (c.action === 'open') {
+    if (q.figure) {
+      await tell(mapMessage(lang, 'hasPicture'));
+      return true;
+    }
+    S.figureLast = null;
+    commit(setBaseMap(buffer().text, c.map), 'figure');
+    await tell(mapGuide(lang, c.map).join(' '));
+    return true;
+  }
+  const open = baseMap(q);
+  if (c.action === 'help') {
+    if (open) await tell(mapGuide(lang, open).join(' '));
+    else if (figureMode(q)) await say($('#figure-help').textContent, { lang: 'en-IN' });
+    else await tell(mapMessage(lang, 'noMap'));
+    return true;
+  }
+  // close: the map and its marks go; written words stay. "Hey, undo" brings them back.
+  if (!open) {
+    await tell(mapMessage(lang, 'noMap'));
+    return true;
+  }
+  S.figureLast = null;
+  commit(parseFigure(withoutBaseMap(buffer().text)).other, 'figure');
+  await tell(mapMessage(lang, 'closed'));
+  return true;
+}
+
 async function runCommand(phrase) {
+  if (await mapVoice(phrase)) return;
   if (await figureVoice(phrase)) return;
   let cmd = S.parser.parse(phrase || '');
   if (!cmd) {

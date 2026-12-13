@@ -884,12 +884,15 @@ try {
     g.fillStyle = '#cfe8cf'; g.fillRect(0, 0, 400, 400);
     g.fillStyle = '#7fb3d5'; g.beginPath(); g.moveTo(120, 20); g.lineTo(380, 60); g.lineTo(300, 380); g.lineTo(60, 300); g.fill();
     const map = c.toDataURL('image/png');
+    // Papers are made by the admin / exam board (helpers only view them); the admin may run the room too.
+    await fetch('/api/auth/login', { method: 'POST', headers: H, body: JSON.stringify({ username: 'admin', password: 'demo1234' }) });
     const paper = (await (await fetch('/api/papers', { method: 'POST', headers: H, body: JSON.stringify({
       title: 'Maths and maps', subject: 'Mathematics', language: 'en-IN', durationMin: 30,
       questions: [
         { text: 'Write the equation.', marks: 2 },
         { text: 'Mark Chennai on the map.', marks: 2, answerKind: 'map', figure: map },
         { text: 'Draw a circuit with a battery and a bulb.', marks: 3, answerKind: 'draw' },
+        { text: 'Mark Delhi on the outline map of India.', marks: 1 },
       ] }) })).json()).paper;
     await fetch('/api/papers/' + paper.id + '/publish', { method: 'POST', headers: H, body: '{}' });
     const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: 'Roll 606', profiles: ['motor'], language: 'en-IN', examId: paper.id, durationMin: 30 }) })).json()).session;
@@ -935,22 +938,46 @@ try {
   await shot('22b-draw-question', { width: 1280, height: 900, mobile: false });
   step('diagram: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, label D3 current flows" draw on the grid');
 
+  // A written question about a map, without a picture: the student opens the built-in India map by voice.
+  await speak('hey next question');
+  await waitFor('document.querySelector("#q-text").textContent.startsWith("Mark Delhi")', 'map-words question');
+  await waitFor('!document.querySelector("#figure-help").hidden && document.querySelector("#figure-help").textContent.includes("Hey, India map")', 'hint: say Hey, India map');
+  assert.equal(await evaluate('document.querySelector("#q-figure").hidden'), true, 'no picture yet');
+  await speak('hey india map');
+  await waitFor('document.querySelector("#q-figure img")?.getAttribute("src") === "/maps/india.svg" && document.querySelector("#q-figure img").naturalWidth > 0', 'India map shown');
+  await waitFor('/The India map is open[^]*Hey, point at D7[^]*Hey, close map/.test(window.__said.join(" "))', 'map guide spoken');
+  assert.ok((await evaluate('document.querySelector("#figure-help").textContent')).includes('Hey, name it Chennai'), 'guide shown under the map');
+  await speak('hey point at top right of C3');
+  await waitFor('/📍 Point 1 — C3 top right/u.test(document.querySelector("#answer").value)', 'unnamed point placed');
+  await speak('hey name it Delhi');
+  await waitFor('/📍 Delhi — C3 top right/u.test(document.querySelector("#answer").value)', 'point named Delhi');
+  assert.match(await answer(), /^🗺 India map\n📍 Delhi/u);
+  assert.equal(await evaluate('document.querySelector("#maths-chip").hidden'), true, 'maths mode off while a map is open');
+  await shot('22d-india-map', { width: 1280, height: 900, mobile: false });
+  await speak('hey close map');
+  await waitFor('document.querySelector("#q-figure").hidden && document.querySelector("#answer").value === ""', 'map closed');
+  await speak('hey undo');
+  await waitFor('document.querySelector("#q-figure img")?.getAttribute("src") === "/maps/india.svg" && /Delhi/.test(document.querySelector("#answer").value)', 'undo brings the map back');
+  await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'map answer saved', 6000);
+  step('built-in map: "Hey, India map" opens it with a spoken guide; "Hey, point at C3" + "Hey, name it Delhi"; "Hey, close map" / "Hey, undo"');
+
   // The answer sheet shows the map with the student's pin, and the drawing.
   await evaluate(`fetch('/api/helper/sessions/${fig.id}/end', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: '{}' })`);
   await go(`/sheet.html?session=${fig.id}`);
-  await waitFor('document.querySelectorAll("#sheet .figure-wrap").length === 2 && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Chennai")', 'answer sheet shows the map with the pin and the drawing');
+  await waitFor('document.querySelectorAll("#sheet .figure-wrap").length === 3 && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Chennai") && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Delhi") && [...document.querySelectorAll("#sheet img")].some((i) => i.getAttribute("src") === "/maps/india.svg")', 'answer sheet shows the maps with the pins and the drawing');
   assert.ok((await evaluate('document.querySelector("#sheet").textContent')).includes('2x² + 5 × 3 = 20'));
   await shot('22c-sheet-figures', { width: 1280, height: 900, mobile: false });
   step('answer sheet: maps and drawings shown with the student\'s marks; maths written with symbols');
 
   // ---------- teacher ----------
-  // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
+  // Still logged in (as the admin): opened from the tour, the login page must show anyway (not skip ahead).
   // From the start page's Teacher button: login page with demo accounts, guided tour starts there.
   await go('/login.html?next=%2Fteacher.html%3Ftour%3D1');
   await waitFor('document.querySelector(".cm-title")?.textContent === "Demo accounts"', 'login tour starts');
   assert.equal(await evaluate('document.querySelector("#demo-helper .demo-pass").textContent'), 'demo1234', 'demo password shown');
   assert.equal(await evaluate('document.querySelector("#demo-pin code").textContent'), '2468', 'helper PIN shown');
   assert.equal(await evaluate('!!document.querySelector("#demo-teacher")'), false, 'no separate teacher account shown');
+  assert.equal(await evaluate('document.querySelector("#demo-admin .demo-user").textContent'), 'admin', 'admin / board account shown');
   assert.equal(await evaluate('location.pathname'), '/login.html', 'login form shown even though already logged in');
   // The visitor reads the demo box and types the username and password; Continue unlocks only when correct.
   await evaluate(`document.querySelector('.cm-next').click()`);
@@ -976,10 +1003,49 @@ try {
     await page('Input.dispatchMouseEvent', { type, x: lb.x + lb.width / 2, y: lb.y + lb.height / 2, button: 'left', clickCount: 1 });
   }
   await waitFor('location.pathname === "/teacher.html" && document.querySelectorAll("#paper-list li").length >= 3', 'helper opens Question papers');
-  await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'tour continues after login');
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Question papers (view only)"', 'tour continues after login (helper: view only)');
   await evaluate(`document.querySelector('.cm-end').click()`);
   await waitFor('!document.querySelector(".cm-tip")');
   step('login page: demo username, password and PIN shown; tour starts there and continues after login');
+
+  // Helper: question papers are view only.
+  assert.equal(await evaluate('document.querySelector("#new-paper").hidden'), true, 'helper cannot make papers');
+  assert.equal(
+    await evaluate('[...document.querySelectorAll("nav a")].filter((a) => !a.hidden).map((a) => a.getAttribute("href")).join(" ")'),
+    '/dashboard.html /setup.html /register.html /teacher.html',
+    'helper menu: no board or admin pages',
+  );
+  await evaluate(`document.querySelector('#paper-list .paper-item button').click()`);
+  await waitFor('!document.querySelector("#edit-view").hidden', 'helper opens a paper');
+  assert.equal(
+    await evaluate('document.querySelector(".import-box").hidden && document.querySelector("#save").hidden && document.querySelector("#delete").hidden && document.querySelector("#duplicate").hidden && document.querySelector("#title").disabled'),
+    true,
+    'helper: no upload, builder, save, duplicate or delete',
+  );
+  assert.match(await evaluate('document.querySelector("#locked-note").textContent'), /View only/);
+  const denied = await evaluate(`fetch('/api/papers', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'x', language: 'en-IN', durationMin: 5, questions: [{ text: 'q' }] }) }).then((r) => r.status)`);
+  assert.equal(denied, 403, 'the server refuses too');
+  step('helper: question papers are view only (no upload, builder, edit or delete)');
+
+  // Admin / exam board: answer sheets and logs.
+  await evaluate(`fetch('/api/auth/login', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'demo1234' }) }).then((r) => r.status)`);
+  await go('/admin.html');
+  await waitFor('document.querySelectorAll("#sheet-list .paper-item").length >= 2', 'admin: answer sheets listed');
+  await waitFor('/Exam started/.test(document.querySelector("#log-list").textContent)', "admin: students' exam log");
+  assert.match(await evaluate('document.querySelector("#sheet-list .paper-item a[target=_blank]").getAttribute("href")'), /^\/sheet\.html\?session=\d+&from=admin&print=1$/);
+  await evaluate(`document.querySelector('#log-filter').value = 'Roll 606'; document.querySelector('#log-filter').dispatchEvent(new Event('input'))`);
+  assert.ok(await evaluate('[...document.querySelectorAll("#log-list li")].every((li) => li.textContent.includes("Roll 606"))'), 'log search');
+  await evaluate(`document.querySelector('#log-filter').value = ''; document.querySelector('.log-tab[data-log=staff]').click()`);
+  await waitFor('/Logged in/.test(document.querySelector("#log-list").textContent)', "admin: helpers' activity");
+  assert.equal(
+    await evaluate('[...document.querySelectorAll("nav a")].filter((a) => !a.hidden).map((a) => a.getAttribute("href")).join(" ")'),
+    '/admin.html /teacher.html /board.html',
+    'admin menu',
+  );
+  await shot('12b-admin', { width: 1280, height: 1000, mobile: false });
+  step("admin / board: every answer sheet (open / download PDF), students' exam log and helpers' activity");
+  await go('/teacher.html');
+  await waitFor('!document.querySelector("#new-paper").hidden && document.querySelectorAll("#paper-list li").length >= 3', 'admin: question papers');
   await evaluate(`document.querySelector('#new-paper').click()`);
   await evaluate(`
     document.querySelector('#title').value = 'Quick quiz';
@@ -989,7 +1055,7 @@ try {
     document.querySelector('#publish').click();`);
   await waitFor('document.querySelector("#edit-status").textContent.startsWith("Published")', 'paper published');
   await shot('12-teacher', { width: 1280, height: 1000, mobile: false });
-  step('helper (also the teacher) creates and publishes a paper');
+  step('admin / board creates and publishes a paper');
   await go('/teacher.html?tour=1');
   await waitFor('document.querySelector(".cm-title")?.textContent === "Create a question paper"', 'teacher tour starts from ?tour=1');
   assert.equal(await evaluate('location.search'), '', '?tour=1 removed so a reload does not restart it');
