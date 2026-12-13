@@ -188,6 +188,12 @@ to scale. It never plots an equation, finds an answer or constructs a figure by 
 values and the steps of construction as usual. A spoken guide in the student's language explains the commands. The
 answer sheet shows the graph or the construction, with the steps listed in words.
 
+**How a spoken instruction becomes a drawing.** Fixed rules in `public/js/sheets.js` (no AI) turn each command into a
+drawing item – point, line, arc, circle, angle or curve – with exact numbers. The items are stored **as text inside the
+answer** (so they are saved, logged and shown on the answer sheet like any other answer). `public/js/sheetdraw.js`
+draws them as **SVG**. A **graph sheet** uses x/y grid units (the axes grow to fit the points); a **geometry sheet**
+works in **centimetres**, drawn to scale. "Hey, remove last" takes a step away; "Hey, read my graph" reads it back.
+
 **Built-in maps.** Any question without its own picture can use an outline **World** or **India** map (no place
 names). The map has a grid of squares named A1 to H8, and each square has 9 spots. When a map opens, a short guide is
 spoken in the student's language: English, Tamil, Hindi, Bengali, Telugu or Marathi. The commands in the guide stay in
@@ -238,7 +244,9 @@ So that the right student writes the exam, each student's face is registered **a
 
 ## Helper lock (exam room)
 
-**Roles.** The **helper** registers students and runs the exam room; question papers are **view only** for helpers (the server refuses any change). The **admin / exam board** makes the papers (upload, question builder, QR code, encrypted file), locks board papers, and on **Logs & sheets** (`/admin.html`) sees every student's exam log, the helpers' activity, and every answer sheet (open, or download as PDF).
+**Roles.** The **helper** registers students and runs the exam room. Helpers open the official paper with the **QR code** or the **encrypted file**, and can change only papers they opened themselves; the admin's papers are **view only** for them (the server refuses any change). The **admin / exam board** makes the papers (upload, question builder, QR code, encrypted file), locks board papers, and on **Logs & sheets** (`/admin.html`) sees every student's exam log, the helpers' activity, and every answer sheet.
+
+**Answer sheets: only the admin can print or download them.** Students and helpers can view a sheet, but the print/download button is hidden for them and the server refuses their downloads.
 
 * While any student is writing, the helper's **Exam room is locked to full screen**. The menu and other pages are hidden, and closing or reloading the tab asks first.
 * If the helper leaves full screen or switches window, the room is covered (“Exams are running – press any key to go back”) and the exit is **written to the helper log** (*Helper log* button).
@@ -326,6 +334,7 @@ pesi-ezhuthu/
 └── tests/
     ├── api.test.js         backend end-to-end (temp database)
     ├── voice.test.js       command parser, editor, profiles (EN/TA/HI)
+    ├── *.test.js           maths, sheets, maps, seal, face, paper import, cloud voice …
     └── browser/e2e.mjs     full journey in headless Chrome (stubbed mic/TTS)
 ```
 
@@ -395,8 +404,8 @@ Any Docker host: `docker compose up -d --build` behind an HTTPS reverse proxy (C
 ## Tests
 
 ```bash
-npm test              # 22 tests: API end-to-end + voice engine (no browser needed)
-npm run test:browser  # full journey in headless Chrome (needs Chrome installed)
+npm test              # 99 tests in 13 files: API, voice commands, maths, graphs/geometry, maps, encryption, paper import
+npm run test:browser  # 60 checks: the full journey in headless Chrome (needs Chrome installed)
 ```
 
 The browser test replaces the microphone and speech engine with stubs, then drives the real UI: login, setup,
@@ -425,6 +434,8 @@ Real microphone and voice quality must be checked by hand – see [docs/TESTING.
 * **Mixed-language speech** (Tanglish, Hinglish) is less accurate: answers are recognised in the student's chosen
   language. The language is fixed for the exam (set by the helper) so it always matches the question paper.
 * **Students with severe speech difficulties** are not served well by voice; they keep a human scribe for now.
+* **Without speech:** answers can be typed, and moving between questions and submitting work with buttons and the
+  keyboard. **Graphs, geometry and map marks are by voice only** for now (no typed or click drawing yet).
 * **Translations need native-speaker review**: screen text, spoken guidance and sample papers in Tamil, Hindi,
   Bengali, Telugu and Marathi were written for this MVP and should be checked in the pilot.
 * **Question papers are not translated automatically**: each language version is written by a teacher (no AI
