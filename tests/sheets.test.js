@@ -178,3 +178,41 @@ test('the guide is in the student’s language with the commands in English', ()
     assert.ok(sheetMessage(lang, 'closed') && sheetMessage(lang, 'none'));
   }
 });
+
+test('graph: a straight line between two points said as numbers', () => {
+  const lineOf = (text) => parseSheet(text).items.filter((it) => it.t === 'curve').at(-1);
+  // the exact way a student said it; speech wrote "0,2" as "0.2"
+  for (const phrase of [
+    'join the straight line between 2,0 and 0.2',
+    'join the straight line between 2 comma 0 and 0 comma 2',
+    'Join 2, 0 and 0, 2.',
+    'draw a line from (2, 0) to (0, 2)',
+    'draw line joining two comma zero and zero comma two',
+    'join 2 0 to 0 2 with a ruler',
+    'connect (2,0) and (0,2)',
+  ]) {
+    const r = sheetCommand(openSheet('', 'graph'), phrase);
+    assert.ok(r, `not understood: "${phrase}"`);
+    const c = lineOf(r.text);
+    assert.deepEqual(c && c.pts, [[2, 0], [0, 2]], phrase);
+    assert.equal(c.smooth, false);
+    assert.ok(!c.ext);
+    assert.match(r.say, /Straight line from 2, 0 to 0, 2/);
+    const dots = parseSheet(r.text).items.filter((it) => it.t === 'pt').map((p) => [p.x, p.y]);
+    assert.deepEqual(dots, [[2, 0], [0, 2]], 'both points are marked');
+  }
+  // through: runs to the edges of the graph
+  const t = sheetCommand(openSheet('', 'graph'), 'draw the line through 1 comma 1 and 2 comma 3');
+  assert.equal(lineOf(t.text).ext, true);
+  assert.match(t.say, /through 1, 1 and 2, 3/);
+  assert.match(t.text, /straight line through \(1, 1\) and \(2, 3\)/);
+  // points already plotted are not marked twice; plotting several points still plots
+  const twice = run(openSheet('', 'graph'), ['plot 2 0', 'join 2 0 and 0 2']).sheet;
+  assert.equal(twice.items.filter((it) => it.t === 'pt').length, 2);
+  const plotted = run(openSheet('', 'graph'), ['plot 2 0 and 0 2']).sheet;
+  assert.equal(plotted.items.filter((it) => it.t === 'curve').length, 0);
+  // not enough numbers: asks again
+  assert.match(sheetCommand(openSheet('', 'graph'), 'join 2 and 3').say, /Say both points/);
+  // the other join commands still work
+  run(openSheet('', 'graph'), ['plot 1 1 2 2', 'join the points with a smooth curve', 'join with straight lines']);
+});

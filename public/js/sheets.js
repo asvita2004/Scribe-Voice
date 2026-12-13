@@ -75,7 +75,13 @@ export function describe(it, kind = 'geometry') {
     case 'line': return it.n;
     case 'circle': return `circle centre ${it.c}, radius ${fmt(it.r)}${u}`;
     case 'arc': return `arc centre ${it.c}, radius ${fmt(it.r)}${u}`;
-    case 'curve': return `${it.smooth ? 'smooth curve' : 'straight lines'} through ${it.pts.length} points`;
+    case 'curve': {
+      if (!it.smooth && it.pts.length === 2) {
+        const [[ax, ay], [bx, by]] = it.pts;
+        return `straight line ${it.ext ? 'through' : 'from'} (${fmt(ax)}, ${fmt(ay)}) ${it.ext ? 'and' : 'to'} (${fmt(bx)}, ${fmt(by)})`;
+      }
+      return `${it.smooth ? 'smooth curve' : 'straight lines'} through ${it.pts.length} points`;
+    }
     case 'hline': return `line y = ${fmt(it.v)}`;
     case 'vline': return `line x = ${fmt(it.v)}`;
     default: return it.t;
@@ -392,6 +398,29 @@ function graphCommand(sheet, p, done) {
     if (m[1] === 'x') fitAxes(axes, v, axes.y0);
     else fitAxes(axes, axes.x0, v);
     return done(`Line ${m[1]} = ${sayNum(v)}.`);
+  }
+
+  // a straight line between two points said as numbers: "join the straight line between 2, 0 and 0, 2",
+  // "draw a line from (1, 3) to (4, 9)", "join 2 0 and 0 2", "draw the line through 2 0 and 0 2" (runs edge to edge)
+  if ((m = /^(?:join|connect|draw|plot|make)(?: a| an)?(?: straight)?(?: (line segment|line|segment))?(?: (between|from|joining|connecting|through|passing through|of))? ([-\d. ]+?)(?: (?:and|to|till|until))? ([-\d. ]+?)(?: (?:with|using|by) (?:a |an )?(?:straight line|ruler|scale|line))?$/.exec(p))
+    && (/^(?:join|connect)/.test(p) || m[1] || m[2])) {
+    let ns = numbersIn(`${m[3]} ${m[4]}`);
+    // "0,2" is sometimes written as "0.2" by speech recognition: with three numbers, split the one decimal
+    if (ns.length === 3) {
+      const raw = `${m[3]} ${m[4]}`.split(' ').filter(Boolean);
+      const dec = raw.filter((w) => /^-?\d+\.\d+$/.test(w));
+      if (dec.length === 1) ns = raw.flatMap((w) => (w === dec[0] ? w.split('.').map(Number) : [Number(w)]));
+    }
+    if (ns.length !== 4) return { text: serializeSheet(sheet), say: 'Say both points, x then y for each. For example: join 2 comma 0 and 0 comma 2.' };
+    const [ax, ay, bx, by] = ns;
+    if (ax === bx && ay === by) return { text: serializeSheet(sheet), say: 'Those are the same point. Say two different points.' };
+    const through = /through/.test(m[2] || '');
+    for (const [x, y] of [[ax, ay], [bx, by]]) {
+      if (!items.some((it) => it.t === 'pt' && it.x === x && it.y === y)) items.push({ t: 'pt', n: '', x, y });
+      fitAxes(axes, x, y);
+    }
+    items.push({ t: 'curve', smooth: false, pts: [[ax, ay], [bx, by]], ...(through ? { ext: true } : {}) });
+    return done(`Straight line ${through ? 'through' : 'from'} ${sayNum(ax)}, ${sayNum(ay)} ${through ? 'and' : 'to'} ${sayNum(bx)}, ${sayNum(by)}.`);
   }
 
   // join: "join the points with a smooth curve", "join with straight lines", "join A and B"
@@ -716,6 +745,7 @@ const GUIDE = {
       'To plot, say: Hey, plot 2 comma 5. You can say several points together, like Hey, plot 0 comma 20, 1 comma 12.',
       'The axes grow by themselves, or say: Hey, x axis from minus 2 to 8.',
       'Then say: Hey, join the points with a smooth curve, or Hey, join with straight lines.',
+      'To join two points with a ruler, say: Hey, join 2 comma 0 and 0 comma 2. For a line across the whole graph: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'To read the graph, say: Hey, draw line x = 4. Hey, remove last takes a step away. Hey, read my graph reads it.',
       'Say Hey, graph help to hear this again, or Hey, close graph.',
     ],
@@ -724,6 +754,7 @@ const GUIDE = {
       'புள்ளி குறிக்க: Hey, plot 2 comma 5. பல புள்ளிகளை ஒன்றாகவும் சொல்லலாம்: Hey, plot 0 comma 20, 1 comma 12.',
       'அச்சுகள் தானாக நீளும். அல்லது சொல்லுங்கள்: Hey, x axis from minus 2 to 8.',
       'பிறகு: Hey, join the points with a smooth curve, அல்லது Hey, join with straight lines.',
+      'இரண்டு புள்ளிகளை நேர்கோட்டால் இணைக்க: Hey, join 2 comma 0 and 0 comma 2. வரைபடம் முழுவதும் நீளும் கோட்டுக்கு: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'வரைபடத்தைப் படிக்க: Hey, draw line x = 4. Hey, remove last கடைசிப் படியை நீக்கும். Hey, read my graph படித்துக் காட்டும்.',
       'மீண்டும் கேட்க Hey, graph help. மூட Hey, close graph.',
     ],
@@ -732,6 +763,7 @@ const GUIDE = {
       'बिंदु अंकित करने के लिए: Hey, plot 2 comma 5. कई बिंदु एक साथ भी बोल सकते हैं: Hey, plot 0 comma 20, 1 comma 12.',
       'अक्ष अपने-आप बढ़ते हैं, या बोलिए: Hey, x axis from minus 2 to 8.',
       'फिर बोलिए: Hey, join the points with a smooth curve, या Hey, join with straight lines.',
+      'दो बिंदुओं को सीधी रेखा से मिलाने के लिए: Hey, join 2 comma 0 and 0 comma 2. पूरे ग्राफ़ पर फैली रेखा के लिए: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'ग्राफ़ पढ़ने के लिए: Hey, draw line x = 4. Hey, remove last आख़िरी चरण हटाता है। Hey, read my graph पढ़कर सुनाता है।',
       'दोबारा सुनने के लिए Hey, graph help. बंद करने के लिए Hey, close graph.',
     ],
@@ -740,6 +772,7 @@ const GUIDE = {
       'বিন্দু বসাতে বলুন: Hey, plot 2 comma 5. একসঙ্গে কয়েকটি বিন্দুও বলা যায়: Hey, plot 0 comma 20, 1 comma 12.',
       'অক্ষ নিজে থেকেই বাড়ে, অথবা বলুন: Hey, x axis from minus 2 to 8.',
       'তারপর বলুন: Hey, join the points with a smooth curve, অথবা Hey, join with straight lines.',
+      'দুটি বিন্দু সরলরেখায় যোগ করতে: Hey, join 2 comma 0 and 0 comma 2. পুরো লেখচিত্র জুড়ে রেখার জন্য: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'গ্রাফ পড়তে: Hey, draw line x = 4. Hey, remove last শেষ ধাপ মুছে দেয়। Hey, read my graph পড়ে শোনায়।',
       'আবার শুনতে Hey, graph help. বন্ধ করতে Hey, close graph.',
     ],
@@ -748,6 +781,7 @@ const GUIDE = {
       'బిందువు గుర్తించడానికి: Hey, plot 2 comma 5. చాలా బిందువులను కలిపి కూడా చెప్పవచ్చు: Hey, plot 0 comma 20, 1 comma 12.',
       'అక్షాలు తమంతట తామే పెరుగుతాయి, లేదా చెప్పండి: Hey, x axis from minus 2 to 8.',
       'తర్వాత: Hey, join the points with a smooth curve, లేదా Hey, join with straight lines.',
+      'రెండు బిందువులను సరళరేఖతో కలపడానికి: Hey, join 2 comma 0 and 0 comma 2. గ్రాఫ్ అంతటా రేఖ కోసం: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'గ్రాఫ్ చదవడానికి: Hey, draw line x = 4. Hey, remove last చివరి అడుగును తీసేస్తుంది. Hey, read my graph చదివి వినిపిస్తుంది.',
       'మళ్ళీ వినడానికి Hey, graph help. మూసివేయడానికి Hey, close graph.',
     ],
@@ -756,6 +790,7 @@ const GUIDE = {
       'बिंदू मांडण्यासाठी: Hey, plot 2 comma 5. अनेक बिंदू एकत्रही सांगता येतात: Hey, plot 0 comma 20, 1 comma 12.',
       'अक्ष आपोआप वाढतात, किंवा म्हणा: Hey, x axis from minus 2 to 8.',
       'मग म्हणा: Hey, join the points with a smooth curve, किंवा Hey, join with straight lines.',
+      'दोन बिंदू सरळ रेषेने जोडण्यासाठी: Hey, join 2 comma 0 and 0 comma 2. संपूर्ण आलेखभर रेषेसाठी: Hey, draw the line through 2 comma 0 and 0 comma 2.',
       'आलेख वाचण्यासाठी: Hey, draw line x = 4. Hey, remove last शेवटची पायरी काढते. Hey, read my graph वाचून दाखवते.',
       'पुन्हा ऐकण्यासाठी Hey, graph help. बंद करण्यासाठी Hey, close graph.',
     ],

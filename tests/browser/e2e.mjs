@@ -995,6 +995,12 @@ try {
   await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'graph saved', 6000);
   await shot('22f-graph', { width: 1280, height: 900, mobile: false });
   step('graph: "Hey, graph sheet"; "Hey, plot 0 comma 1, 1 comma 3, 2 comma 5"; "Hey, join with straight lines"');
+  await speak('hey join the straight line between 2,0 and 0.2');
+  await waitFor('document.querySelectorAll("#q-sheet svg path").length === 2 && document.querySelectorAll("#q-sheet svg circle").length === 5', 'line between two points drawn, both points marked');
+  await waitFor('document.querySelector("#assistant-says").textContent.includes("Straight line from 2, 0 to 0, 2")', 'line confirmed aloud');
+  await speak('hey remove last');
+  await waitFor('document.querySelectorAll("#q-sheet svg path").length === 1', 'line removed');
+  step('graph: "Hey, join the straight line between 2,0 and 0.2" draws it; "Hey, remove last" takes it away');
 
   // All questions as buttons; jump by voice or by tapping.
   assert.equal(await evaluate('document.querySelectorAll("#q-grid .q-btn").length'), 6, 'a button for every question');

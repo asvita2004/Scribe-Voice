@@ -77,7 +77,7 @@ function drawGraph(root, { axes, items }) {
 
   for (const it of items) {
     if (it.t === 'curve') {
-      const pts = it.pts.map(([x, y]) => [X(x), Y(y)]);
+      const pts = (it.ext ? edgeToEdge(it.pts, x0, x1, y0, y1) : it.pts).map(([x, y]) => [X(x), Y(y)]);
       root.append(svg('path', { d: it.smooth ? smoothPath(pts) : `M${pts.map((q) => q.join(',')).join(' L')}`, fill: 'none', stroke: INK, 'stroke-width': 0.45, 'stroke-linejoin': 'round' }));
     } else if (it.t === 'vline' || it.t === 'hline') {
       const a = it.t === 'vline' ? { x1: X(it.v), y1: Y(y0), x2: X(it.v), y2: Y(y1) } : { x1: X(x0), y1: Y(it.v), x2: X(x1), y2: Y(it.v) };
@@ -89,6 +89,21 @@ function drawGraph(root, { axes, items }) {
     root.append(svg('circle', { cx: X(it.x), cy: Y(it.y), r: 0.7, fill: '#d62828', stroke: '#fff', 'stroke-width': 0.2 }));
     root.append(svg('text', { x: X(it.x) + 1, y: Y(it.y) - 1, 'font-size': 2.2, 'font-weight': 700, fill: '#111', stroke: '#fff', 'stroke-width': 0.5, 'paint-order': 'stroke', 'font-family': FONT }, `${it.n ? `${it.n} ` : ''}(${fmt(it.x)}, ${fmt(it.y)})`));
   }
+}
+
+/** The line through two points, cut at the edges of the graph (x0..x1, y0..y1). */
+function edgeToEdge([[ax, ay], [bx, by]], x0, x1, y0, y1) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const ts = [];
+  if (dx) ts.push((x0 - ax) / dx, (x1 - ax) / dx);
+  if (dy) ts.push((y0 - ay) / dy, (y1 - ay) / dy);
+  const inside = ts
+    .map((t) => [ax + t * dx, ay + t * dy, t])
+    .filter(([x, y]) => x >= x0 - 1e-9 && x <= x1 + 1e-9 && y >= y0 - 1e-9 && y <= y1 + 1e-9)
+    .sort((p, q) => p[2] - q[2]);
+  if (inside.length < 2) return [[ax, ay], [bx, by]];
+  return [inside[0].slice(0, 2), inside[inside.length - 1].slice(0, 2)];
 }
 
 function drawGeometry(root, { items }) {
