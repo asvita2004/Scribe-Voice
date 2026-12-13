@@ -1198,7 +1198,7 @@ try {
   fs.writeFileSync(boardFile, '1. Name the largest planet. (2 marks)\n2. Explain why the sky is blue. (5 marks)\n');
   await go('/board.html');
   await waitFor('document.querySelector("#lock-language").options.length > 0', 'board page');
-  await evaluate(`document.querySelector('#lock-title').value = 'Board Physics'; document.querySelector('#lock-language').value = 'en-IN'`);
+  await evaluate(`document.querySelector('#lock-title').value = 'Board Physics'; document.querySelector('#lock-subject').value = 'Physics'; document.querySelector('#lock-language').value = 'en-IN'`);
   {
     const { root } = await page('DOM.getDocument');
     const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector: '#lock-file' });
@@ -1225,6 +1225,7 @@ try {
   await waitFor('!document.querySelector("#qr-pdf").hidden && document.querySelectorAll("#questions .question-row textarea")[0]?.value.includes("largest planet")', 'QR code: paper unlocked and questions filled in', 20000);
   await evaluate(`localStorage.removeItem('pe_test_camera')`);
   assert.equal(await evaluate('document.querySelector("#title").value'), 'Board Physics', 'title from the board');
+  assert.equal(await evaluate('document.querySelector("#subject").value'), 'Physics', 'subject from the board');
   assert.equal(await evaluate('document.querySelector("#qr-dialog").open'), false, 'scanner closed');
   await shot('24-paper-from-qr', { width: 1280, height: 1000, mobile: false });
   step('question papers: "QR code" button scans the envelope QR, unlocks the official paper and fills in the questions');

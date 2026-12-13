@@ -533,12 +533,12 @@ async function unlockWithQr(key, raw) {
     let meta;
     if (pkgOpen) {
       locked = pkgOpen.bytes;
-      meta = pkgOpen;
+      meta = { ...pkgOpen, subject: info.subject };
     } else {
       const res = await fetch(`/api/papers/locked/${key.id}/file`, { headers: { 'X-PE': '1' }, credentials: 'same-origin' });
       if (!res.ok) throw new Error('This question paper was not found. Check that the board has sent it to the school.');
       locked = new Uint8Array(await res.arrayBuffer());
-      meta = { fileName: decodeURIComponent(res.headers.get('X-File-Name') || 'paper.pdf'), title: info.title, language: info.language };
+      meta = { fileName: decodeURIComponent(res.headers.get('X-File-Name') || 'paper.pdf'), title: info.title, subject: info.subject, language: info.language };
     }
     const bytes = await decrypt(locked, key, 'This QR code does not open the paper.');
     $('#qr-dialog').close();
@@ -558,8 +558,10 @@ async function decrypt(locked, key, wrong) {
   }
 }
 
-async function showUnlocked(bytes, { fileName, title, language }, how) {
+async function showUnlocked(bytes, { fileName, title, subject, language }, how) {
   pkgOpen = null;
+  // The board's subject comes with the paper (a Maths paper turns on maths dictation by itself).
+  if (subject && !$('#subject').value.trim()) $('#subject').value = subject;
   if (language && [...$('#language').options].some((o) => o.value === language)) $('#language').value = language;
   const ext = String(fileName).toLowerCase().split('.').pop();
   const file = new Blob([bytes], { type: SEALED_TYPES[ext] || 'application/octet-stream' });

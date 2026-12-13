@@ -211,7 +211,7 @@ export function createPaperService(db) {
     lockedInfo(id) {
       const l = q.getLocked.get(id);
       if (!l) throw notFound('This question paper was not found.');
-      return { id: l.id, title: l.title, language: l.language, releaseAt: l.release_at, keyOnline: Boolean(l.release_key) };
+      return { id: l.id, title: l.title, subject: l.subject || '', language: l.language, releaseAt: l.release_at, keyOnline: Boolean(l.release_key) };
     },
     lockedFile(id) {
       const l = q.getLocked.get(id);
