@@ -36,6 +36,7 @@ export function createPaperRouter(services) {
         name,
         mime: req.get('Content-Type'),
         language,
+        forceOcr: req.query.ocr === '1',
         ...importOptions,
       });
       const parsed = attachFigures(parsePaper(text, { keep }), figures);

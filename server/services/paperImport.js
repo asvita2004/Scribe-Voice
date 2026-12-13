@@ -69,13 +69,42 @@ export function looksGarbled(text, language) {
   if (!letters) return true;
   const junk = (text.match(/[~@!{}|\\^`]|[A-Za-z][!)(@~]{1,}[A-Za-z]/g) || []).length;
   if (junk / letters > 0.02) return true;
+  // Old (non-Unicode) Tamil/Hindi typing fonts, used by many board papers, hide the text as
+  // accented Latin junk such as "£zöuõß£uõ®". Real English papers almost never have these.
+  // (°, ², ½, µ, ×, ÷ and accented letters in names show up in real papers, so they are not counted.)
+  const legacy = (text.match(/[¡-¯´¶-¸»¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞßãäåæðñõöøþÿŒœŠšŸƒ˜‰‹›]/gu) || []).length;
+  if (legacy / letters > 0.08) return true;
+  if (asciiLegacyShare(text) > 0.2) return true;
   // A Tamil (or other Indian-language) paper whose text has almost no characters of that script.
-  const scripts = { 'ta-IN': /[஀-௿]/gu, 'hi-IN': /[ऀ-ॿ]/gu, 'mr-IN': /[ऀ-ॿ]/gu, 'bn-IN': /[ঀ-৿]/gu, 'te-IN': /[ఀ-౿]/gu };
+  const scripts = {
+    'ta-IN': /[஀-௿]/gu, 'hi-IN': /[ऀ-ॿ]/gu, 'mr-IN': /[ऀ-ॿ]/gu, 'bn-IN': /[ঀ-৿]/gu, 'te-IN': /[ఀ-౿]/gu,
+    'gu-IN': /[઀-૿]/gu, 'kn-IN': /[ಀ-೿]/gu, 'ml-IN': /[ഀ-ൿ]/gu, 'pa-IN': /[਀-੿]/gu, 'od-IN': /[଀-୿]/gu, 'or-IN': /[଀-୿]/gu,
+  };
   if (scripts[language]) {
     const native = (text.match(scripts[language]) || []).length;
     if (native / letters < 0.05) return true;
   }
   return false;
+}
+
+/**
+ * Old Hindi/Marathi/Bengali typing fonts (Kruti Dev, Bijoy…) hide the text as plain English letters:
+ * "Hkkjr ,d fo'kky ns'k gS" is really "भारत एक विशाल देश है". English words almost always have a vowel,
+ * no capital in the middle and no apostrophe inside; these junk words often break all three.
+ * Returns the share of Latin words that look like such junk.
+ */
+const UNITS = new Set(['km', 'kg', 'cm', 'mm', 'ml', 'mg', 'hr', 'hrs', 'ph', 'mr', 'mrs', 'dr', 'st', 'sq', 'nd', 'rd', 'th', 'pvt', 'ltd', 'vs', 'pts', 'kw', 'kwh', 'hz', 'db']);
+function asciiLegacyShare(text) {
+  const words = text.match(/[A-Za-z][A-Za-z'_`]*[A-Za-z]/g) || [];
+  let latin = 0;
+  let odd = 0;
+  for (const w of words) {
+    if (!/[a-z]/.test(w)) continue; // ALL CAPS: acronyms like DNA, CPU
+    latin += 1;
+    if (UNITS.has(w.toLowerCase())) continue;
+    if (/[a-z][A-Z]/.test(w) || /[A-Za-z]['_`][A-Za-z]/.test(w.replace(/'(s|t|re|ve|ll|d|m)$/i, '')) || !/[aeiouyAEIOUY]/.test(w)) odd += 1;
+  }
+  return latin >= 20 ? odd / latin : 0;
 }
 
 /** Sarvam Document AI: submit → poll → results (JSON blocks in reading order). */
@@ -116,7 +145,7 @@ async function ocr(buffer, { name, mime, language, apiKey, fetchImpl = fetch, po
  * @returns {{ text: string, method: 'word'|'pdf-text'|'ocr'|'text', notes: string[], figures: string[] }}
  * figures: pictures found in the file; the text carries a marker where each one belongs (see paperFigures.js).
  */
-export async function extractPaperText(buffer, { name, mime, language, apiKey, fetchImpl }) {
+export async function extractPaperText(buffer, { name, mime, language, apiKey, fetchImpl, forceOcr = false }) {
   if (!buffer?.length) throw fail(400, 'The file is empty.');
   const kind = fileKind(name, mime);
   const notes = [];
@@ -126,10 +155,15 @@ export async function extractPaperText(buffer, { name, mime, language, apiKey, f
       console.warn('[import] pictures in the Word file could not be read:', e?.message);
       return null;
     });
-    if (withFigures) return { text: withFigures.text, method: 'word', notes, figures: withFigures.figures };
+    const oldFont = 'This Word file seems to use an old (non-Unicode) font, so the text may be junk. Save it as PDF and upload that with "Read pages as images" ticked.';
+    if (withFigures) {
+      if (looksGarbled(withFigures.text, language)) notes.push(oldFont);
+      return { text: withFigures.text, method: 'word', notes, figures: withFigures.figures };
+    }
     const { value } = await mammoth.extractRawText({ buffer }).catch(() => {
       throw fail(400, 'This Word file could not be opened.');
     });
+    if (looksGarbled(value, language)) notes.push(oldFont);
     return { text: value, method: 'word', notes };
   }
   if (kind === 'text') return { text: buffer.toString('utf8'), method: 'text', notes };
@@ -144,7 +178,7 @@ export async function extractPaperText(buffer, { name, mime, language, apiKey, f
     }
     if (parsed) {
       const letters = (parsed.text.match(/\p{L}/gu) || []).length;
-      if (letters >= 40 * parsed.pages && !looksGarbled(parsed.text, language)) {
+      if (!forceOcr && letters >= 40 * parsed.pages && !looksGarbled(parsed.text, language)) {
         // Pictures with their place on the page; if that fails, the text alone (as before).
         const withFigures = await pdfTextWithFigures(buffer).catch((e) => {
           console.warn('[import] pictures in the PDF could not be read:', e?.message);

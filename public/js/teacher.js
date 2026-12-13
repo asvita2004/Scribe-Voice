@@ -409,7 +409,7 @@ async function importFile(file, fileName, { title } = {}) {
     const lang = $('#language').value;
     const keepSel = $('#import-keep').value;
     const keep = keepSel === 'auto' ? (lang === 'en-IN' ? 'en' : 'native') : keepSel;
-    const res = await fetch(`/api/papers/import?language=${encodeURIComponent(lang)}&keep=${keep}`, {
+    const res = await fetch(`/api/papers/import?language=${encodeURIComponent(lang)}&keep=${keep}${$('#import-ocr').checked ? '&ocr=1' : ''}`, {
       method: 'POST',
       headers: { 'X-PE': '1', 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(fileName) },
       body: file,
@@ -427,6 +427,7 @@ async function importFile(file, fileName, { title } = {}) {
       data.bilingual ? `This paper has two languages – kept: ${kept}.` : '',
       ...(data.notes || []),
       ...(data.warnings || []),
+      data.method === 'pdf-text' ? 'Text looks like junk letters? Tick "Read pages as images" and upload again.' : '',
     ].filter(Boolean);
     status.textContent = notes.join(' ');
     status.className = data.warnings?.length ? 'alert alert-warn' : 'alert alert-info';

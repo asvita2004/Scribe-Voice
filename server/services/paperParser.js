@@ -40,17 +40,31 @@ const EITHER_OR = /^\s*\(?\s*(?:or|அல்லது|अथवा|या|অথ
 
 const scriptOf = (line) => (INDIC.test(line) ? 'native' : LATIN_WORD.test(line) || /^\(?\s*[a-f]\s*\)/.test(line) ? 'en' : 'neutral');
 
+/** Board papers print "8526 2" / "3 8526" (paper code + page number) on every page; drop those lines. */
+function dropPageFooters(lines) {
+  const FOOT = /^(?:(\d{3,6}) (\d{1,2})|(\d{1,2}) (\d{3,6}))$/;
+  const count = {};
+  for (const l of lines) {
+    const m = l.match(FOOT);
+    if (m) count[m[1] || m[4]] = (count[m[1] || m[4]] || 0) + 1;
+  }
+  return lines.filter((l) => {
+    const m = l.match(FOOT);
+    return !(m && count[m[1] || m[4]] >= 3);
+  });
+}
+
 /**
  * @param {string} text  plain text of the paper (one line per line of the document)
  * @param {object} opts  keep: 'native' | 'en' | 'both' – which half of a bilingual paper to keep
  * @returns {{ questions: Array<{text, type, options, marks}>, bilingual: boolean, warnings: string[] }}
  */
 export function parsePaper(text, { keep = 'native' } = {}) {
-  const lines = String(text || '')
+  const lines = dropPageFooters(String(text || '')
     .replace(/\r/g, '')
     .split('\n')
     .map((l) => l.replace(/[ \t ]+/g, ' ').trim())
-    .filter(Boolean);
+    .filter(Boolean));
 
   const runs = [[]]; // numbered lists; numbering that starts again at 1 begins a new list
   let cur = null;

@@ -174,3 +174,20 @@ test('pictures in a Word file are found and put with the question just above the
   assert.deepEqual(parsed.questions.map((q) => Boolean(q.figure)), [true, false, false]);
   assert.equal(parsed.questions[0].text, 'Look at the map below and mark the river.');
 });
+
+test('"Read pages as images" sends even a readable PDF to OCR', async () => {
+  const pdf = pdfWithPicture();
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    const body = url.endsWith('/parse') ? { job_id: 'j1' } : url.endsWith('/status') ? { status: 'completed' }
+      : { documents: [{ pages: [{ page_num: 1, blocks: [{ reading_order: 1, text: '1. भारत की राजधानी क्या है ?' }] }] }] };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const normal = await extractPaperText(pdf, { name: 'p.pdf', mime: 'application/pdf', language: 'en-IN', apiKey: 'k', fetchImpl });
+  assert.equal(normal.method, 'pdf-text');
+  assert.equal(calls.length, 0, 'a readable PDF does not use OCR by itself');
+  const forced = await extractPaperText(pdf, { name: 'p.pdf', mime: 'application/pdf', language: 'en-IN', apiKey: 'k', fetchImpl, forceOcr: true });
+  assert.equal(forced.method, 'ocr');
+  assert.match(forced.text, /भारत/);
+});

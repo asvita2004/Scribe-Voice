@@ -160,6 +160,21 @@ test('PDF text that is garbage (bad scan layer, old Tamil fonts) is detected', a
   assert.equal(looksGarbled('1. What is photosynthesis? (2 marks) 2. Which gas do plants take in?', 'en-IN'), false);
   assert.equal(looksGarbled('1. ஒளிச்சேர்க்கை என்றால் என்ன? An example', 'ta-IN'), false);
   assert.equal(looksGarbled('1. What is photosynthesis? Only English here', 'ta-IN'), true, 'a Tamil paper with no Tamil text');
+  // TN board paper in an old Tamil typing font, with its English half (bilingual), uploaded as English.
+  const legacyTamil = '£zöuõß£uõ® ¡ØÓõsk •iÁøh²¢u¸Áõ°À QÇUS B]¯õÂÀ Eu¯©õÚ Á¼ø© Áõ´¢u |õk Gx ? (A) ^Úõ (B) á¨£õß (C) öPõ›¯õ (D) ©[÷Põ¼¯õ Which country emerged as the strongest in East Asia towards the close of the 19th century? (a) China (b) Japan';
+  assert.equal(looksGarbled(legacyTamil, 'en-IN'), true, 'legacy Tamil font junk');
+  assert.equal(looksGarbled('1. Water boils at 100°C. Area = 25 m². “Explain” the café’s rôle. ½ mark each. 3 × 4 ÷ 2. Müller.', 'en-IN'), false, 'normal symbols are fine');
+  // Old Hindi font (Kruti Dev) and old Bengali font (Bijoy) hide the text as plain English letters.
+  const krutiDev = "1. fuEufyf[kr iz'uksa ds mÙkj nhft, A Hkkjr ,d fo'kky ns'k gS A Hkkjr dh jkt/kkuh D;k gS ? (a) eqacbZ (b) fnYyh (c) dksydkrk (d) psUubZ What is the capital of India? (a) Mumbai (b) Delhi (c) Kolkata (d) Chennai 2. ikS/kksa esa izdk'k la'ys\"k.k dh fdz;k dk o.kZu dhft, A Describe the process of photosynthesis in plants.";
+  assert.equal(looksGarbled(krutiDev, 'en-IN'), true, 'Kruti Dev Hindi with English');
+  const bijoy = '1. evsjvq K_v ewj| Avwg evsjv fkL| evsjv‡`‡ki ivRavbx †Kv_vq? (a) XvKv (b) PÆMÖvg Which city is the capital of Bangladesh? (a) Dhaka (b) Chittagong (c) Khulna 2. evsjv fvlv Avgv‡`i gvZ…fvlv| Bengali is our mother tongue. Write a short note on it.';
+  assert.equal(looksGarbled(bijoy, 'en-IN'), true, 'Bijoy Bengali with English');
+  const science = "1. A body of mass 5 kg moves at 10 m/s. Find its kinetic energy in J. (2 marks) 2. The pH of pure water is 7. Name the gas evolved when Zn reacts with dil. HCl. 3. Draw a ray diagram for a convex lens when the object is placed at 2F. 4. Mr. Sharma's car travels 60 km in 1 hr. Find the speed in km/hr. 5. Why don't we see DNA replication in prokaryotes? Answer in 30 words. 6. Calculate the resistance of a 100 W bulb at 220 V. 7. Explain the CPU's role. (3 marks)";
+  assert.equal(looksGarbled(science, 'en-IN'), false, 'science paper with units');
+  const english = "1. Read the passage and answer the questions that follow. Rhythm and myth: Gypsy lyrics by Mr. Lynch. 2. Write a letter to your friend describing your school trip. 3. Fill in the blanks: I've been waiting. We'll see. She'd go. They're here. O'Brien's shop.";
+  assert.equal(looksGarbled(english, 'en-IN'), false, 'English paper with apostrophes');
+  assert.equal(looksGarbled('1. What is photosynthesis? Only English here', 'kn-IN'), true, 'a Kannada paper with no Kannada text');
+  assert.equal(looksGarbled('1. ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ ಎಂದರೇನು? What is photosynthesis?', 'kn-IN'), false);
 });
 
 test('marks from "(Marks : 20)" + "Answer 10 questions"; √(48) is not marks', () => {
@@ -189,4 +204,12 @@ PART - B
 test('sections that each number from 1 are all kept', () => {
   const r = parsePaper('SECTION A\n1. What is a cell?\n2. Define force.\nSECTION B\n1. Explain osmosis with an example.\n2. Describe the water cycle.');
   assert.deepEqual(r.questions.map((q) => q.text), ['What is a cell?', 'Define force.', 'Explain osmosis with an example.', 'Describe the water cycle.']);
+});
+
+test('parser: board-paper page footers ("8526 2", "3 8526") are removed', () => {
+  const text = ['1. Which country emerged strongest in East Asia ?', '(a) China (b) Japan', '8526 2',
+    '(c) Korea (d) Mongolia', '3 8526', '2. When was Vietnam united ?', '(a) 1975 (b) 1976 (c) 1973 (d) 1974', '8526 4'].join('\n');
+  const { questions } = parsePaper(text, { keep: 'en' });
+  assert.equal(questions.length, 2);
+  assert.deepEqual(questions[0].options, ['China', 'Japan', 'Korea', 'Mongolia']);
 });
