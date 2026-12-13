@@ -7,6 +7,7 @@ const db = openDatabase(config.dataDir, {
   seedDemo: config.seedDemo,
   demoPassword: config.demoPassword,
   demoPin: config.demoPin,
+  savedPapersDir: config.savedPapersDir,
 });
 const { app, services } = createApp(db, config);
 

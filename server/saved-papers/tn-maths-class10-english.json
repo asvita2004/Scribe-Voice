@@ -1,0 +1,313 @@
+{
+  "title": "Mathematics – TN Board Class 10",
+  "subject": "Mathematics",
+  "language": "en-IN",
+  "durationMin": 180,
+  "instructions": "Part I: answer all 14 questions (1 mark). Part II: any 10 (2 marks), Question 28 is compulsory. Part III: any 10 (5 marks), Question 42 is compulsory. Part IV: both questions, (a) or (b) (8 marks).",
+  "questions": [
+    {
+      "text": "The range of the relation R = {(x, x²) | x is a prime number less than 13} is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "{2, 3, 5, 7}",
+        "{2, 3, 5, 7, 11}",
+        "{4, 9, 25, 49, 121}",
+        "{1, 4, 9, 25, 49, 121}"
+      ]
+    },
+    {
+      "text": "Let n(A) = m and n(B) = n, then the total number of functions that exist from B to A is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "mⁿ",
+        "nᵐ",
+        "2ᵐⁿ − 1",
+        "2ᵐⁿ"
+      ]
+    },
+    {
+      "text": "Euclid's division lemma states that for positive integers a and b, there exist unique positive\nintegers q and r such that a = bq + r, where r must satisfy.",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "1 < r < b",
+        "0 < r < b",
+        "0 ≤r < b",
+        "0 < r ≤b"
+      ]
+    },
+    {
+      "text": "If 6 times of 6ᵗʰ term of an A.P. is equal to 7 times the 7ᵗʰ term, then the 13ᵗʰ term of the A.P.\nis :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "0",
+        "6",
+        "7",
+        "13"
+      ]
+    },
+    {
+      "text": "If (x-6) is the H.C.F of x²-2x-24 and x²-kx-6, then the value of k is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "3",
+        "5",
+        "6",
+        "8"
+      ]
+    },
+    {
+      "text": "Transpose of a column matrix is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "unit matrix",
+        "diagonal matrix",
+        "column matrix",
+        "row matrix"
+      ]
+    },
+    {
+      "text": "A tangent is perpendicular to the radius of a circle at the :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "Centre",
+        "Point of Contact",
+        "Infinity",
+        "Chord"
+      ]
+    },
+    {
+      "text": "The equation of a line passing through the origin and parallel to the line 7x - 3y + 4 = 0 is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "7x - 3y + 4 = 0",
+        "3x - 7y + 4 = 0",
+        "3x + 7y = 0",
+        "7x - 3y = 0"
+      ]
+    },
+    {
+      "text": "The slope of the line which is perpendicular to a line joining the points (0, 0) and (-8, 8) is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "-1",
+        "1",
+        "1/3",
+        "-8"
+      ]
+    },
+    {
+      "text": "If the ratio of the height of a tower and the length of its shadow is √(3):1, then the angle of\nelevation of the sun has measure :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "45°",
+        "30°",
+        "90°",
+        "60°"
+      ]
+    },
+    {
+      "text": "The curved surface area of a right circular cone of height 15 cm and base diameter 16 cm is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "60 π cm²",
+        "68 π cm²",
+        "120 π cm²",
+        "136 π cm²"
+      ]
+    },
+    {
+      "text": "The volume (in cm³) of the greatest sphere that can be cut off from a cylindrical log of wood\nof base radius 1 cm and height 5 cm is :",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "4/3 π",
+        "10/3 π",
+        "5 π",
+        "20/3 π"
+      ]
+    },
+    {
+      "text": "Which of the following is incorrect ?",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "P(A) > 1",
+        "0 ≤ P(A) ≤ 1",
+        "P(φ) = 0",
+        "P(A) + P(Ā) = 1"
+      ]
+    },
+    {
+      "text": "A purse contains 10 notes of ₹ 2000, 15 notes of ₹ 500 and 25 notes of ₹ 200. One note is\ndrawn at random. What is the probability that the note is either a ₹ 500 note or ₹ 200 note ?",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "1/5",
+        "3/10",
+        "2/3",
+        "4/5"
+      ]
+    },
+    {
+      "text": "Let A = {1, 2, 3} and B = { x | x is a prime number less than 10}. Find A × B",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Find fog and gof when f(x)=2x+1 and g(x)=x²-2.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "A man has 532 flower pots. He wants to arrange them in rows such that each row contains 21 flower pots. Find the number of completed rows and how many flower pots are left over.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Add : x³/(x − y) + y³/(y − x)",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "If A = (row 1: 2, 1; row 2: 1, 3), B = (row 1: 2, 0; row 2: 1, 3) find AB and BA. Verify if AB = BA.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "In the given diagram, AD is the bisector of ∠A. If BD=4 cm, DC=3 cm and AB=6 cm,\nfind AC.\n6 cm\nB 4 cm D 3 cm C",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "The line through the points (-2, a) and (9, 3) has slope -1/2. Find the value of ‘a’.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Show that the straight lines x - 2y + 3 = 0 and 6x + 3y + 8 = 0 are perpendicular.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "From the top of a rock 50√(3) m high, the angle of depression of a car on the ground is\nobserved to be 30^○. Find the distance of the car from the rock.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "If the ratio of radii of two spheres is 4 : 7, find the ratio of their volumes.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "The slant height of a frustum of a cone is 5 cm and the radii of its ends are 4 cm and 1 cm.\nFind its curved surface area.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Find the range of the following distribution :\nAge (in years)\nNumber of Students\n16 - 18\n18 - 20\n20 - 22\n22 - 24\n24 - 26\n26 - 28",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "A flower is selected at random from a basket containing 80 yellow, 70 red and 50 white\nflowers. Find the probability of selecting a yellow coloured flower.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Check whether the sequence √(2), √(8), √(18), √(32), √(50), ...... is an A.P or not ? If it is an A.P,\nthen find the common difference.",
+      "type": "short",
+      "marks": 2
+    },
+    {
+      "text": "Let A = The set of all natural numbers less than 8, B = The set of all prime numbers\nless than 8, C = The set of even prime numbers. Verify that (A ∩B) ×C = (A ×C) ∩(B ×C).",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Let f : A →B be a function defined by f(x) = x/2 -1, where A={2, 4, 6, 10, 12},\nB={0, 1, 2, 4, 5, 9}. Represent f by\n(i) set of ordered pairs (ii) a table\n(iii) an arrow diagram (iv) a graph",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "If p₁ˣ₁ ×p₂ˣ₂ ×p₃ˣ₃ ×p₄ˣ₄=113400 where p₁, p₂, p₃, p₄ are primes in ascending order\nand x₁, x₂, x₃, x₄ are integers, find the value of p₁, p₂, p₃, p₄ and x₁, x₂, x₃, x₄.",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Find the sum of the series 6² + 7² + 8² + ⋯+ 21².",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "If A = (row 1: 1, 2, 1; row 2: 2, −1, 1) and B = (row 1: 2, −1; row 2: −1, 4; row 3: 0, 2), show that (AB)ᵀ = BᵀAᵀ",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "State and prove Angle Bisector Theorem.",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Find the value of k, if the area of a quadrilateral is 28 sq. units, whose vertices are taken in the\norder (-4, -2), (-3, k), (3, -2) and (2, 3).",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "A line makes positive intercepts on coordinate axes whose sum is 7 and it passes through\n(-3, 8). Find its equation.",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Prove that : (sin³A + cos³A)/(sinA + cosA) + (sin³A − cos³A)/(sinA − cosA) = 2",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Nathan, an engineering student was asked to make a model shaped like a cylinder with two\ncones attached at its two ends. The diameter of the model is 3 cm and its length is 12 cm. If\neach cone has a height of 2 cm, find the volume of the model that Nathan made.",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "A metallic sphere of radius 16 cm is melted and recast into small spheres each of radius 2 cm.\nHow many small spheres can be obtained ?",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "The total marks scored by two students, Sathya and Vidhya in 5 subjects are 460 and 480\nwith standard deviation 4.6 and 2.4 respectively. Who is more consistent in performance ?",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "A bag contains 5 red balls, 6 white balls, 7 green balls, 8 black balls. One ball is drawn at\nrandom from the bag. Find the probability that the ball drawn is\n(i) white\n(ii) black or red\n(iii) not white\n(iv) neither white nor black",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "Determine the nature of the roots of the equation :\n(x-1)² + (x-2)² + (x-3)² = 0",
+      "type": "long",
+      "marks": 5
+    },
+    {
+      "text": "(a) Draw a triangle ABC of base BC=8 cm, ∠A=60° and the bisector of ∠A meets\nBC at D such that BD=6 cm.\nOR\n(b) Take a point which is 11 cm away from the centre of a circle of radius 4 cm and draw\nthe two tangents to the circle from that point.",
+      "type": "long",
+      "marks": 8
+    },
+    {
+      "text": "(a) Graph the quadratic equation x² - 9x + 20 = 0 and state the nature of solution.\nOR\n(b) A bus is travelling at a uniform speed of 50 km/hr. Draw the distance - time graph and\nhence find.\n(i) the constant of variation.\n(ii) how far will it travel in 90 minutes ?\n(iii) the time required to cover a distance of 300 km.\no O o",
+      "type": "long",
+      "marks": 8
+    }
+  ]
+}

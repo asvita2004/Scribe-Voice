@@ -1,0 +1,23 @@
+{
+  "title": "Artificial Intelligence",
+  "subject": "Computer Science",
+  "language": "en-IN",
+  "durationMin": 30,
+  "instructions": "",
+  "questions": [
+    {
+      "text": "Does Deep Learning comes under AI?",
+      "type": "mcq",
+      "marks": 1,
+      "options": [
+        "Yes",
+        "No"
+      ]
+    },
+    {
+      "text": "Explain about LLM",
+      "type": "short",
+      "marks": 0
+    }
+  ]
+}

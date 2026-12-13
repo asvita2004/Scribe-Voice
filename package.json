@@ -9,7 +9,8 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test",
-    "test:browser": "node tests/browser/e2e.mjs"
+    "test:browser": "node tests/browser/e2e.mjs",
+    "save-papers": "node scripts/save-papers.mjs"
   },
   "engines": {
     "node": ">=22.13"

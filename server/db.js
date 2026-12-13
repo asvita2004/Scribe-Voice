@@ -212,14 +212,17 @@ const MIGRATIONS = [
   `,
 ];
 
-export function openDatabase(dataDir, { seedDemo = true, demoPassword = 'demo1234', demoPin = '2468' } = {}) {
+export function openDatabase(dataDir, { seedDemo = true, demoPassword = 'demo1234', demoPin = '2468', savedPapersDir = null } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   const db = new Database(path.join(dataDir, 'pesi-ezhuthu.db'));
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   migrate(db);
-  if (seedDemo) seed(db, { demoPassword, demoPin });
+  if (seedDemo) {
+    seed(db, { demoPassword, demoPin });
+    if (savedPapersDir) restoreSavedPapers(db, savedPapersDir);
+  }
   return db;
 }
 
@@ -254,7 +257,7 @@ export function ensureSessionSecret(db, configured) {
   return s;
 }
 
-const SAMPLE_PAPERS = [
+export const SAMPLE_PAPERS = [
   {
     title: 'Science – Practice Paper',
     subject: 'Science',
@@ -361,6 +364,47 @@ function seed(db, { demoPassword, demoPin }) {
       p.questions.forEach(([q, marks], i) => addQ.run(examId, i + 1, q, marks, marks != null && marks <= 3 ? 'short' : 'long'));
     }
   })();
+}
+
+/**
+ * Papers kept in the code (server/saved-papers/*.json). The free hosting wipes the database on every
+ * restart, so on every start each saved paper that is missing (matched by title) is put back, published.
+ * Add papers to the folder with: npm run save-papers
+ */
+export function restoreSavedPapers(db, dir) {
+  if (!fs.existsSync(dir)) return 0;
+  const school = db.prepare("SELECT id FROM schools WHERE name = 'Demo School' ORDER BY id LIMIT 1").get();
+  const teacher = school && db.prepare("SELECT id FROM helpers WHERE school_id = ? AND username = 'teacher'").get(school.id);
+  if (!teacher) return 0;
+  const has = db.prepare('SELECT 1 FROM examinations WHERE school_id = ? AND title = ?');
+  const addExam = db.prepare(
+    `INSERT INTO examinations (school_id, title, subject, language, duration_min, instructions, status, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`,
+  );
+  const addQ = db.prepare(
+    'INSERT INTO examination_questions (exam_id, position, text, marks, type, options, figure, answer_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const now = Date.now();
+  let added = 0;
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
+    let p;
+    try {
+      p = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    } catch (e) {
+      console.warn(`[saved papers] ${file} could not be read:`, e.message);
+      continue;
+    }
+    if (!p?.title || !Array.isArray(p.questions) || !p.questions.length || has.get(school.id, p.title)) continue;
+    db.transaction(() => {
+      const examId = addExam.run(school.id, p.title, p.subject || '', p.language || 'en-IN', p.durationMin || 60, p.instructions || '', teacher.id, now, now).lastInsertRowid;
+      p.questions.forEach((q, i) =>
+        addQ.run(examId, i + 1, q.text, q.marks ?? null, q.type || 'long', q.options?.length ? JSON.stringify(q.options) : null, q.figure || null, q.answerKind || 'text'),
+      );
+    })();
+    added += 1;
+  }
+  if (added) console.log(`[saved papers] put back ${added} paper(s) from ${dir}`);
+  return added;
 }
 
 /**

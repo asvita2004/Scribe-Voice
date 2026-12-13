@@ -106,6 +106,13 @@ or **Long answer**, with marks. Two quick ways to add questions:
 
 On the exam page MCQ options are shown under the question and read aloud with their labels.
 
+Old (non-Unicode) Tamil, Hindi, Bengali… fonts in board PDFs come out as junk letters; such PDFs are detected and read
+with OCR. If one slips through, tick **Read pages as images (OCR)** and upload again.
+
+**Papers that survive a restart.** The free Render plan wipes the database on every deploy and sleep. Papers kept in
+`server/saved-papers/*.json` are put back (published) on every start. To keep papers made on your computer:
+`npm run save-papers`, then commit and push `server/saved-papers/`.
+
 ## Languages
 
 The helper chooses the **student's language** on the setup page: English, Tamil, Hindi, Bengali, Telugu or Marathi.

@@ -40,7 +40,7 @@ const EITHER_OR = /^\s*\(?\s*(?:or|அல்லது|अथवा|या|অথ
 
 const scriptOf = (line) => (INDIC.test(line) ? 'native' : LATIN_WORD.test(line) || /^\(?\s*[a-f]\s*\)/.test(line) ? 'en' : 'neutral');
 
-/** Board papers print "8526 2" / "3 8526" (paper code + page number) on every page; drop those lines. */
+/** Board papers print "8526 2" / "3 8526" (paper code + page number) and "Turn over" on every page; drop those lines. */
 function dropPageFooters(lines) {
   const FOOT = /^(?:(\d{3,6}) (\d{1,2})|(\d{1,2}) (\d{3,6}))$/;
   const count = {};
@@ -48,7 +48,10 @@ function dropPageFooters(lines) {
     const m = l.match(FOOT);
     if (m) count[m[1] || m[4]] = (count[m[1] || m[4]] || 0) + 1;
   }
+  // "[ திருப்புக / Turn over", "P.T.O." at the bottom of a page.
+  const TURN = /^\[?\s*(?:[^[\]]*\/\s*)?(?:turn over|p\.?\s?t\.?\s?o\.?)\s*\]?$/i;
   return lines.filter((l) => {
+    if (TURN.test(l)) return false;
     const m = l.match(FOOT);
     return !(m && count[m[1] || m[4]] >= 3);
   });

@@ -18,6 +18,8 @@ export const config = {
   isProd,
   port: Number(env.PORT) || 3000,
   dataDir: env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(root, 'data'),
+  // Papers kept in the code, put back after the free hosting wipes the database (see npm run save-papers).
+  savedPapersDir: path.join(root, 'server', 'saved-papers'),
   // null means "generate one and persist it in the database".
   sessionSecret: secret && secret !== 'change-me' ? secret : null,
   sessionMaxAgeMs: (Number(env.SESSION_MAX_AGE_HOURS) || 8) * 3600 * 1000,
