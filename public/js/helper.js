@@ -10,6 +10,8 @@ const POLL_MS = 3000;
 const user = await requireLogin(['helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
 $('#logout').addEventListener('click', logout);
+// Downloading answer sheets (the encrypted file) is for the admin / exam board only.
+if (user.role !== 'admin') $('#encrypt-btn').hidden = true;
 
 let sessions = [];
 let serverOffset = 0;

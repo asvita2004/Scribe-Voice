@@ -60,14 +60,29 @@ const state = { role: null, i: 0, voice: false };
 // ---------- reading aloud (student tour) ----------
 const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
 let speakGen = 0;
+// What the tour is saying right now. The microphone stays on while it reads, so "Hey, skip" works at any
+// moment; heard() uses this to ignore the tour's own voice coming back through the microphone.
+let talk = null;
 function speak(text, { force = false } = {}) {
   if (!synth) return;
   const gen = ++speakGen;
   synth.cancel();
-  if ((!state.voice && !force) || !text) return listen.resume();
+  if ((!state.voice && !force) || !text) {
+    talk = null;
+    return listen.resume();
+  }
   const u = new SpeechSynthesisUtterance(text);
-  listen.suspend();
-  const done = () => gen === speakGen && listen.resume();
+  listen.resume();
+  const t = { words: wordsOf(text), text: String(text), start: performance.now(), pos: 0, posAt: 0, end: 0 };
+  talk = t;
+  u.onboundary = (e) => {
+    t.pos = e.charIndex;
+    t.posAt = performance.now();
+  };
+  const done = () => {
+    t.end = performance.now();
+    if (gen === speakGen) listen.resume();
+  };
   u.onend = done;
   u.onerror = done;
   u.lang = 'en-IN';
@@ -155,7 +170,7 @@ function go(role, i = 0, { push = true } = {}) {
 }
 
 // ---------- voice commands on the student tour: "Hey" + anything ("Hey, next please") ----------
-const WAKE = /(?:^|[\s,.!?])(hey|heyy|hei|ஹே|ஹேய்|हे|हेय|হে|హే)(?=$|[\s,.!?])[\s,.!?]*(.*)$/iu;
+const WAKE = /(?:^|[\s,.!?])(hey|heyy|hei|hay|hi|ஹே|ஹேய்|हे|हेय|হে|హే)(?=$|[\s,.!?])[\s,.!?]*(.*)$/iu;
 const listen = {
   rec: null,
   on: false,
@@ -196,8 +211,9 @@ const listen = {
   },
   heard(text) {
     if (state.role !== 'student') return;
-    if (onJoinStep() && heardOnJoin(text)) return;
     const m = text.match(WAKE);
+    if (isEcho(m ? m[2] : text)) return; // the tour's own voice, not the student
+    if (onJoinStep() && heardOnJoin(text)) return;
     let command = m ? m[2].trim() : Date.now() < this.expectUntil ? text.trim() : null;
     if (command === null) return; // not for us (no "Hey")
     this.expectUntil = 0;
@@ -261,21 +277,47 @@ function heardNote(t) {
   n.textContent = t;
 }
 
-/** The meaning of the words after "Hey" – asked on the server (natural wording); simple words if that is unavailable. */
+function wordsOf(s) {
+  return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Is this the tour's own voice coming back through the microphone? True when the words were just spoken by the
+ * tour, in that order (where the voice is now: from its word events, or about 13 characters a second).
+ */
+function isEcho(heardText) {
+  const t = talk;
+  const phrase = wordsOf(heardText);
+  if (!t || !phrase) return false;
+  const now = performance.now();
+  if (t.end && now - t.end > 3000) return false; // a recogniser can finish a phrase a few seconds late
+  const at = t.end ? t.text.length : t.posAt && now - t.posAt < 1500 ? t.pos : ((now - t.start) / 1000) * 13;
+  const recent = wordsOf(t.text.slice(Math.max(0, Math.floor(at) - 100), Math.floor(at) + 40));
+  return ` ${recent} `.includes(` ${phrase} `);
+}
+
+/** Plain words first (fast, and the same every time); "skype", "escape" and "kip" are how "skip" is often heard. */
+function simpleTour(command) {
+  const c = command.toLowerCase();
+  if (/\b(stop|end|finish|close|exit|leave|quit|done with)\b.*\btour\b|\b(skip|skips|skipped|skipping|skype|kip|escape|exam|join|code)\b/.test(c)) return 'skip';
+  if (/\b(next|continue|go on|forward|ok(ay)?)\b/.test(c)) return 'next';
+  if (/\b(back|previous|before)\b/.test(c)) return 'back';
+  if (/\b(again|repeat|pardon)\b/.test(c)) return 'repeat';
+  if (/\b(stop|quiet|mute|silent)\b/.test(c)) return 'mute';
+  return null;
+}
+
+/** The meaning of the words after "Hey": plain words first; other wording is asked on the server (if it can). */
 let naturalTour = null; // does the server understand natural wording? (asked once)
 async function understandTour(command) {
+  const simple = simpleTour(command);
+  if (simple) return simple;
   try {
     naturalTour ??= api('GET', '/api/tour/voice').then((r) => r.natural, () => false);
-    if (!(await naturalTour)) throw new Error('simple words only');
+    if (!(await naturalTour)) return 'none';
     const { action } = await api('POST', '/api/tour/voice', { text: command });
     return action;
   } catch {
-    const c = command.toLowerCase();
-    if (/\b(next|continue|go on|forward|ok(ay)?)\b/.test(c)) return 'next';
-    if (/\b(back|previous|before)\b/.test(c)) return 'back';
-    if (/\b(skip|exam|join|code)\b/.test(c)) return 'skip';
-    if (/\b(again|repeat|pardon)\b/.test(c)) return 'repeat';
-    if (/\b(stop|quiet|mute|silent)\b/.test(c)) return 'mute';
     return 'none';
   }
 }

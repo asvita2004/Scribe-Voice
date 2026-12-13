@@ -813,3 +813,9 @@ body.f-high-contrast { background: var(--bg); }
 /* graph / geometry sheet (sheetdraw.js) */
 .sheet-wrap { max-width: min(820px, 100%); }
 .sheet-svg { display: block; width: 100%; height: auto; }
+
+/* Answer sheet opened by a student or helper: reading only. Printing (and Save as PDF) is for the admin. */
+@media print {
+  body.no-download main { display: none !important; }
+  body.no-download::after { content: 'Only the admin / exam board can print or download answer sheets.'; display: block; padding: 2rem; font-size: 14pt; }
+}

@@ -147,8 +147,9 @@ const FAKE_SPEECH = `
   speechSynthesis.speak = (u) => {
     window.__said.push(u.text);
     const words = [...u.text.matchAll(/\\S+/g)];
-    words.forEach((w, i) => setTimeout(() => u.onboundary && u.onboundary({ name: 'word', charIndex: w.index }), i * 2));
-    setTimeout(() => u.onend && u.onend({}), 15 + words.length * 2);
+    const ms = window.__slowSpeech ? 250 : 2; // window.__slowSpeech: a voice that takes seconds, like a real one
+    words.forEach((w, i) => setTimeout(() => u.onboundary && u.onboundary({ name: 'word', charIndex: w.index }), i * ms));
+    setTimeout(() => u.onend && u.onend({}), 15 + words.length * ms);
   };
   speechSynthesis.cancel = () => {};
 `;
@@ -233,6 +234,12 @@ try {
     await evaluate(`window.__speak(${JSON.stringify(t)})`);
   };
   const progress = (n) => waitFor(`document.querySelector("#tour-progress").textContent === "Step ${n} of 6"`, `tour step ${n}`);
+  // The tour's own voice coming back through the microphone ("… Hey, next. Hey, back. Or: Hey, skip.") is ignored:
+  // it arrives just after the tour has read those words.
+  await sleep(500);
+  await tourSay('Hey, next. Hey, back. Or: Hey, skip.');
+  await sleep(400);
+  assert.equal(await evaluate('document.querySelector("#tour-progress").textContent'), 'Step 1 of 6', 'own voice ignored');
   await tourSay('hey next please');
   await progress(2);
   await tourSay('hey go back');
@@ -249,7 +256,16 @@ try {
   await evaluate(`document.querySelector('#tour-back').click()`);
   await evaluate(`document.querySelector('#tour-back').click()`);
   await progress(1);
-  step('student tour by voice: "Hey, next please" / "Hey, go back" / "Hey, skip the tour"');
+  // "Hey, skip" while the tour is still reading a step aloud (the microphone stays on).
+  await evaluate('window.__slowSpeech = true');
+  await evaluate(`document.querySelector('#tour-next').click()`);
+  await progress(2);
+  await tourSay('hey skip');
+  await progress(6);
+  await evaluate('window.__slowSpeech = false');
+  for (let i = 0; i < 5; i++) await evaluate(`document.querySelector('#tour-back').click()`);
+  await progress(1);
+  step('student tour by voice: "Hey, next please" / "Hey, go back" / "Hey, skip the tour"; "Hey, skip" works while the tour is reading; its own voice is ignored');
   await evaluate(`document.querySelector('#tour-next').click()`);
   assert.equal(await evaluate('document.querySelector("#tour-title").textContent'), 'Listen to the question');
   await evaluate(`document.querySelector('#tour-skip').click()`);
@@ -431,10 +447,9 @@ try {
   assert.match(sheetText, /Roll 101/);
   assert.match(sheetText, /1 help requests/);
   await shot('09-sheet', { width: 900, height: 1300, mobile: false });
-  const pdf = await page('Page.printToPDF', { printBackground: true });
-  if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'answer-sheet.pdf'), Buffer.from(pdf.data, 'base64'));
-  assert.ok(pdf.data.length > 10000);
-  step('answer sheet shows exact answers and prints to PDF');
+  // The student reads it; downloading / printing is for the admin only.
+  assert.equal(await evaluate('document.querySelector("#print").hidden && document.body.classList.contains("no-download")'), true, 'student: no download or print');
+  step('answer sheet shows the exact answers to the student (read only: no download or print)');
 
   // ---------- Tamil + dyslexia: English app text, Tamil questions and answers, English commands ----------
   await phone();
@@ -842,9 +857,14 @@ try {
   })()`);
   step('helper: "Start all" starts every waiting student at the same moment (after confirming who)');
 
-  // ---------- encrypted answer sheets ----------
+  // ---------- encrypted answer sheets (download: admin only) ----------
   await go('/dashboard.html');
   await waitFor('document.querySelector("#sessions .card")', 'exam room');
+  assert.equal(await evaluate('document.querySelector("#encrypt-btn").hidden'), true, 'helper: no download of answer sheets');
+  assert.equal(await evaluate(`fetch('/api/helper/sheets', { headers: { 'X-PE': '1' } }).then((r) => r.status)`), 403, 'the server refuses too');
+  await evaluate(`fetch('/api/auth/login', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'demo1234' }) }).then((r) => r.status)`);
+  await go('/dashboard.html');
+  await waitFor('document.querySelector("#sessions .card") && !document.querySelector("#encrypt-btn").hidden', 'admin: exam room with the download');
   // Catch the download.
   await evaluate(`const make = URL.createObjectURL; URL.createObjectURL = (b) => { window.__blob = b; return make(b); }; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__blob.arrayBuffer().then((b) => { window.__download = { name: this.download, bytes: Array.from(new Uint8Array(b)) }; }); }`);
   await evaluate(`document.querySelector('#encrypt-btn').click()`);
@@ -873,7 +893,7 @@ try {
   await waitFor('document.querySelectorAll("#sheets .sheet").length >= 3', 'sheets opened', 15000);
   assert.ok((await evaluate('document.querySelector("#sheets").textContent')).includes('Roll 301'), 'student answer sheet shown');
   await shot('21c-open-sheets', { width: 1280, height: 900, mobile: false });
-  step('answer sheets: encrypted with a password in the helper browser, downloaded as one file, opened only with the password');
+  step('answer sheets: only the admin downloads them – encrypted with a password in the browser, one file, opened only with the password');
 
   // ---------- maths mode, map and diagram questions by voice ----------
   const fig = JSON.parse(await evaluate(`(async () => {
@@ -1059,13 +1079,14 @@ try {
     await page('Input.dispatchMouseEvent', { type, x: lb.x + lb.width / 2, y: lb.y + lb.height / 2, button: 'left', clickCount: 1 });
   }
   await waitFor('location.pathname === "/teacher.html" && document.querySelectorAll("#paper-list li").length >= 3', 'helper opens Question papers');
-  await waitFor('document.querySelector(".cm-title")?.textContent === "Question papers (view only)"', 'tour continues after login (helper: view only)');
+  await waitFor('document.querySelector(".cm-title")?.textContent === "Question papers"', 'tour continues after login (helper)');
   await evaluate(`document.querySelector('.cm-end').click()`);
   await waitFor('!document.querySelector(".cm-tip")');
   step('login page: demo username, password and PIN shown; tour starts there and continues after login');
 
-  // Helper: question papers are view only.
-  assert.equal(await evaluate('document.querySelector("#new-paper").hidden'), true, 'helper cannot make papers');
+  // Helper: the admin's papers are view only; official papers are opened with the QR code or encrypted file.
+  assert.equal(await evaluate('document.querySelector("#new-paper").hidden'), false, 'helper can open an official paper');
+  assert.match(await evaluate('document.querySelector("#new-paper").textContent'), /QR code \/ encrypted file/);
   assert.equal(
     await evaluate('[...document.querySelectorAll("nav a")].filter((a) => !a.hidden).map((a) => a.getAttribute("href")).join(" ")'),
     '/dashboard.html /setup.html /register.html /teacher.html',
@@ -1076,12 +1097,25 @@ try {
   assert.equal(
     await evaluate('document.querySelector(".import-box").hidden && document.querySelector("#save").hidden && document.querySelector("#delete").hidden && document.querySelector("#duplicate").hidden && document.querySelector("#title").disabled'),
     true,
-    'helper: no upload, builder, save, duplicate or delete',
+    "helper: the admin's paper cannot be changed",
   );
   assert.match(await evaluate('document.querySelector("#locked-note").textContent'), /View only/);
-  const denied = await evaluate(`fetch('/api/papers', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'x', language: 'en-IN', durationMin: 5, questions: [{ text: 'q' }] }) }).then((r) => r.status)`);
+  const paperId = await evaluate(`fetch('/api/papers', { headers: { 'X-PE': '1' } }).then((r) => r.json()).then((d) => d.papers.find((p) => p.status === 'published').id)`);
+  const denied = await evaluate(`fetch('/api/papers/${paperId}', { method: 'PUT', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'x', language: 'en-IN', durationMin: 5, questions: [{ text: 'q' }] }) }).then((r) => r.status)`);
   assert.equal(denied, 403, 'the server refuses too');
-  step('helper: question papers are view only (no upload, builder, edit or delete)');
+  // Open an official paper: only the QR code and the encrypted file (no ordinary upload or question builder).
+  await evaluate(`document.querySelector('#back').click()`);
+  await waitFor('!document.querySelector("#list-view").hidden');
+  await evaluate(`document.querySelector('#new-paper').click()`);
+  await waitFor('!document.querySelector("#edit-view").hidden', 'helper: new official paper');
+  assert.equal(
+    await evaluate('!document.querySelector(".import-box").hidden && !document.querySelector("#qr-btn").hidden && !document.querySelector("#pkg-btn").hidden && document.querySelector("#import-btn").hidden && document.querySelector("#open-builder").hidden'),
+    true,
+    'helper: QR code and encrypted file shown; upload and builder hidden',
+  );
+  await evaluate(`document.querySelector('#back').click()`);
+  await waitFor('!document.querySelector("#list-view").hidden');
+  step("helper: admin's papers view only; official papers opened with the QR code or encrypted file");
 
   // Admin / exam board: answer sheets and logs.
   await evaluate(`fetch('/api/auth/login', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'demo1234' }) }).then((r) => r.status)`);

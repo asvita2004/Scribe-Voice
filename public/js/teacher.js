@@ -6,8 +6,11 @@ import { Recognizer, Speaker, recognitionSupported, RECOGNITION_ERRORS } from '.
 
 const user = await requireLogin(['teacher', 'helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
-// Helpers can only look at papers; the admin / exam board (and teachers) make and change them.
-const readOnly = user.role === 'helper';
+// Helpers see every paper and open the board's official paper (envelope QR code or encrypted file); they can
+// change only the papers they opened themselves. The admin / exam board (and teachers) make and change the rest.
+const isHelper = user.role === 'helper';
+document.body.dataset.role = user.role; // the guided tour shows the helper's steps
+const readOnlyFor = (p) => isHelper && Boolean(p.id) && p.createdBy !== user.id;
 $('#logout').addEventListener('click', logout);
 
 const speaker = new Speaker();
@@ -17,10 +20,13 @@ let dictating = null; // { rec, textarea, button }
 $('#language').replaceChildren(...LANGUAGES.map((l) => el('option', { value: l.code }, languageLabel(l.code))));
 if (!recognitionSupported) $('#dictate-note').textContent = 'Dictation needs Google Chrome. You can type questions here.';
 
-if (readOnly) {
-  $('#new-paper').hidden = true;
+if (isHelper) {
+  $('#new-paper').textContent = '🔓 Open official paper (QR code / encrypted file)';
   const intro = $('#list-view .page-head p');
-  if (intro) intro.textContent = 'Papers made by the admin / exam board. Helpers can view them; only the admin can change them.';
+  if (intro) intro.textContent = 'Open the board’s official paper with the QR code from the sealed envelope or the board’s encrypted file. Papers made by the admin / exam board are view only.';
+  // Ordinary uploads and the question builder are for the admin / exam board.
+  $('#import-btn').hidden = true;
+  $('#open-builder').hidden = true;
 }
 
 // ---------- List ----------
@@ -48,7 +54,7 @@ async function loadList() {
             { class: 'row' },
             el('span', { class: `chip chip-${p.status}` }, p.status === 'published' ? 'Published' : 'Draft'),
             p.inUse ? el('span', { class: 'chip' }, 'Used in exams') : null,
-            el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => openPaper(p.id) }, readOnly || p.inUse ? 'View' : 'Edit'),
+            el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => openPaper(p.id) }, readOnlyFor(p) || p.inUse ? 'View' : 'Edit'),
           ),
         ),
       ),
@@ -234,19 +240,20 @@ function fillForm(p) {
   $('#instructions').value = p.instructions || '';
   $('#questions').replaceChildren(...(p.questions?.length ? p.questions : [{ text: '', marks: '' }]).map((q) => questionRow(q)));
   renumber();
+  const readOnly = readOnlyFor(p);
   const locked = readOnly || Boolean(p.inUse) || p.status === 'published';
   $('#locked-note').hidden = !locked;
   $('#locked-note').textContent = readOnly
-    ? 'View only – helpers cannot change or delete question papers. The admin / exam board makes and changes them.'
+    ? 'View only – this paper was made by the admin / exam board. Helpers can change only the official papers they opened with the QR code or encrypted file.'
     : p.inUse
     ? 'This paper has been used in an exam, so it is locked to protect students’ answers. Use "Duplicate" to make an editable copy.'
     : 'This paper is published, so it is view-only – nobody can change a paper students are about to sit. To change it, press "Unpublish" first.';
   for (const x of $('#paper-form').querySelectorAll('input, textarea, select, #add-q, #import-btn, #open-builder, #qr-btn, #pkg-btn, .question-row button')) x.disabled = locked;
   $('#save').hidden = locked;
   $('#publish').hidden = locked || p.status === 'published';
-  $('#unpublish').hidden = readOnly || p.status !== 'published';
-  $('#duplicate').hidden = readOnly || !p.id;
-  $('.import-box').hidden = readOnly; // upload, question builder, QR code, encrypted file: admin / board only
+  $('#unpublish').hidden = isHelper || p.status !== 'published';
+  $('#duplicate').hidden = isHelper || !p.id;
+  $('.import-box').hidden = readOnly; // helpers: QR code and encrypted file only (upload and builder are hidden above)
   $('#delete').hidden = !p.id || locked;
   showError($('#form-error'), '');
 }

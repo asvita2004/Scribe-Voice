@@ -107,12 +107,14 @@ export function createHelperRouter(services) {
   router.get('/sessions/:id/sheet', (req, res) => {
     const s = exams.getById(idParam(req), req.user.schoolId);
     if (!['submitted', 'ended'].includes(s.status)) throw badRequest('The answer sheet is available after the exam is submitted or ended.');
-    res.json(buildAnswerSheet(services, s));
+    // Helpers can read it; only the admin / exam board downloads or prints it.
+    res.json({ ...buildAnswerSheet(services, s), canDownload: req.user.role === 'admin' });
   });
 
   // Every finished answer sheet in the school (submitted or ended, including students removed from the
-  // room – their records are kept). The helper's browser encrypts these with a password and downloads the file.
-  router.get('/sheets', (req, res) => {
+  // room – their records are kept). The admin's browser encrypts these with a password and downloads the file.
+  // Downloading answer sheets is for the admin / exam board only.
+  router.get('/sheets', requireStaff('admin'), (req, res) => {
     const rows = services.db
       .prepare("SELECT * FROM exam_sessions WHERE school_id = ? AND status IN ('submitted', 'ended') ORDER BY COALESCE(submitted_at, ended_at), id")
       .all(req.user.schoolId);

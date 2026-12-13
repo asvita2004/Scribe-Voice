@@ -167,7 +167,8 @@ export function createStudentRouter(services) {
   router.get('/sheet', (req, res) => {
     const s = req.examSession;
     if (!['submitted', 'ended'].includes(s.status)) throw badRequest('The answer sheet is available after you submit.');
-    res.json(buildAnswerSheet(services, s));
+    // Students can read their answer sheet; only the admin / exam board downloads or prints it.
+    res.json({ ...buildAnswerSheet(services, s), canDownload: false });
   });
 
   return router;

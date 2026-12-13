@@ -12,13 +12,26 @@ export function createPaperRouter(services) {
   const { papers, wispr, importOptions } = services;
   const router = express.Router();
   router.use(requireStaff('teacher', 'helper'));
-  // Helpers can only see the papers (the list and one paper). Making, uploading, changing, publishing,
-  // deleting and unlocking papers is for the admin / exam board (and teacher accounts).
+  // Helpers see every paper. At the exam centre they also open the board's official paper – with the QR code
+  // from the sealed envelope or the board's encrypted file – read it into questions, check it, save and publish
+  // it, and may change or delete only the papers they made themselves. Making papers from scratch, ordinary
+  // uploads in the page, and changing the admin's papers are for the admin / exam board (and teacher accounts).
+  const HELPER_OPEN = [
+    ['GET', /^\/(?:\d+)?$/], // the list and one paper
+    ['GET', /^\/locked\/\d+\/(?:info|file)$/], // the locked official paper and its release time
+    ['POST', /^\/locked\/\d+\/key$/], // the board's key, at the release time
+    ['POST', /^\/import$/], // read the unlocked official paper into questions
+    ['POST', /^\/$/], // save it as a new paper
+  ];
+  const HELPER_OWN = [['PUT', /^\/(\d+)$/], ['POST', /^\/(\d+)\/publish$/], ['DELETE', /^\/(\d+)$/]];
   router.use((req, res, next) => {
-    if (req.user.role === 'helper' && !(req.method === 'GET' && /^\/(\d+)?$/.test(req.path))) {
-      return next(new HttpError(403, 'Only the admin / exam board can change question papers. Helpers can view them.'));
+    if (req.user.role !== 'helper') return next();
+    if (HELPER_OPEN.some(([m, re]) => req.method === m && re.test(req.path))) return next();
+    for (const [m, re] of HELPER_OWN) {
+      const hit = req.method === m && re.exec(req.path);
+      if (hit && papers.ownerOf(Number(hit[1]), req.user.schoolId) === req.user.id) return next();
     }
-    next();
+    next(new HttpError(403, 'Helpers can open official papers with the QR code or encrypted file, and change only the papers they opened. Other papers are changed by the admin / exam board.'));
   });
 
   const id = (req) => integer(req.params.id, { name: 'Paper id', min: 1, max: Number.MAX_SAFE_INTEGER });

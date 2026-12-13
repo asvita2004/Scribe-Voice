@@ -94,6 +94,7 @@ export function createPaperService(db) {
       instructions: exam.instructions,
       status: exam.status,
       updatedAt: exam.updated_at,
+      createdBy: exam.created_by,
       inUse: q.sessionCount.get(exam.id).n > 0,
       questions: q.questions.all(exam.id).map(questionFromRow),
     };
@@ -121,10 +122,15 @@ export function createPaperService(db) {
           questionCount: e.question_count,
           inUse: e.session_count > 0,
           updatedAt: e.updated_at,
+          createdBy: e.created_by,
         }));
     },
     get(id, schoolId) {
       return full(owned(id, schoolId));
+    },
+    /** Who made this paper (a staff id). */
+    ownerOf(id, schoolId) {
+      return owned(id, schoolId).created_by;
     },
     create(user, body) {
       const v = validate(body);

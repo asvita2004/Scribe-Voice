@@ -20,16 +20,21 @@ const until = (fn, ms = 4000) =>
 
 // ---------------------------------------------------------------- teacher
 let openedEditor = false;
-// A helper sees the papers but cannot change them (the admin / exam board makes them).
+// A helper sees every paper, opens the board's official paper (QR code / encrypted file), and cannot change the admin's papers.
 const HELPER_PAPERS = [
   {
     el: '#paper-list',
-    title: 'Question papers (view only)',
-    text: 'The papers made by the admin / exam board. Press View to read a paper. Only published papers can be chosen for a student. Helpers cannot change or delete papers.',
+    title: 'Question papers',
+    text: 'The papers made by the admin / exam board are view only: press View to read one. Only published papers can be chosen for a student.',
     before: async () => {
       if (isHidden('#list-view')) click('#back');
       await until(() => document.querySelector('#paper-list li'));
     },
+  },
+  {
+    el: '#new-paper',
+    title: 'Open the official paper',
+    text: 'At the exam time, open the board’s paper here: scan the QR code from the sealed envelope, or choose the board’s encrypted file. Check the questions, then save and publish.',
   },
 ];
 
@@ -203,7 +208,7 @@ const TOURS = {
   },
   '/teacher.html': {
     get steps() {
-      return isHidden('#new-paper') ? HELPER_PAPERS : TEACHER;
+      return document.body.dataset.role === 'helper' ? HELPER_PAPERS : TEACHER;
     },
     ready: () => until(() => document.querySelector('#paper-list li')),
     onEnd: () => {

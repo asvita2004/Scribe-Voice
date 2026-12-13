@@ -13,9 +13,9 @@
     <div class="row no-print" style="margin-bottom:1rem">
       <a class="btn btn-ghost" id="back" href="/dashboard.html">← Back</a>
       <span class="spacer"></span>
-      <button type="button" class="btn" id="print">Download PDF / Print</button>
+      <button type="button" class="btn" id="print" hidden>Download PDF / Print</button>
     </div>
-    <p class="small muted no-print">Choose "Save as PDF" as the printer to download the answer sheet.</p>
+    <p class="small muted no-print" id="print-note" hidden>Choose "Save as PDF" as the printer to download the answer sheet.</p>
     <div id="error" class="alert alert-error" role="alert" hidden></div>
     <article id="sheet" class="sheet" hidden aria-labelledby="sheet-title"></article>
   </main>

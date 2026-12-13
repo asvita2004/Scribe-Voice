@@ -304,19 +304,31 @@ test('helper end locks the exam and releases the sheet', async () => {
   assert.equal((await student(token)('GET', '/api/student/sheet')).status, 200);
 });
 
-test('answer sheets: helper lists every finished sheet (not running exams); login needed', async () => {
+test('answer sheets: only the admin downloads them; students and helpers can read them', async () => {
   const h = await loggedInHelper();
-  const { id } = await newSession(h);
+  const a = await loggedInHelper('admin');
+  const { id, token } = await newSession(h);
   const running = await newSession(h);
   await h('POST', `/api/helper/sessions/${id}/start`, {});
   await h('POST', `/api/helper/sessions/${running.id}/start`, {});
   await h('POST', `/api/helper/sessions/${id}/end`, {});
-  const r = await h('GET', '/api/helper/sheets');
+  // Admin: every finished sheet, for the encrypted download.
+  const r = await a('GET', '/api/helper/sheets');
   assert.equal(r.status, 200);
   const ids = r.data.sheets.map((s) => s.session.id);
   assert.ok(ids.includes(id), 'ended exam is included');
   assert.ok(!ids.includes(running.id), 'a running exam is not included (answers not final)');
+  // Helper: no download of all sheets.
+  assert.equal((await h('GET', '/api/helper/sheets')).status, 403, 'helper cannot download answer sheets');
   assert.equal((await client()('GET', '/api/helper/sheets')).status, 401, 'login needed');
+  // One sheet: everyone may read it; only the admin may download / print it.
+  const asHelper = await h('GET', `/api/helper/sessions/${id}/sheet`);
+  assert.equal(asHelper.status, 200);
+  assert.equal(asHelper.data.canDownload, false, 'helper: read only');
+  const asStudent = await student(token)('GET', '/api/student/sheet');
+  assert.equal(asStudent.status, 200);
+  assert.equal(asStudent.data.canDownload, false, 'student: read only');
+  assert.equal((await a('GET', `/api/helper/sessions/${id}/sheet`)).data.canDownload, true, 'admin can download');
 });
 
 test('helper removes a student: running exams protected, record kept, device locked out', async () => {
@@ -446,21 +458,36 @@ test('proctoring: leaving full screen is logged and shown on the dashboard until
   assert.ok(['left_fullscreen', 'returned_to_exam', 'blocked_action'].every((e) => log.includes(e)));
 });
 
-test('roles: helpers only view papers; the admin / exam board makes them and sees logs and answer sheets', async () => {
+test('roles: helpers open official papers (QR / encrypted file) and change only their own; the admin makes the rest and sees logs and sheets', async () => {
   const h = await loggedInHelper();
   const a = await loggedInHelper('admin');
   const paper = { title: 'Role test paper', subject: 'Science', language: 'en-IN', durationMin: 10, questions: [{ text: 'What is water made of?', marks: 2 }] };
-  // Helper: can list and open papers, nothing else.
+  const adminPaper = (await a('POST', '/api/papers', paper)).data.paper;
+  // Helper: lists and opens every paper.
   const list = await h('GET', '/api/papers');
   assert.equal(list.status, 200);
-  assert.equal((await h('GET', `/api/papers/${list.data.papers[0].id}`)).status, 200, 'helper can view a paper');
+  assert.equal((await h('GET', `/api/papers/${adminPaper.id}`)).status, 200, 'helper can view a paper');
+  // Helper: the QR code / encrypted file flow is open (release time, locked file, key, reading the paper).
   for (const [method, url, body] of [
-    ['POST', '/api/papers', paper],
-    ['PUT', `/api/papers/${list.data.papers[0].id}`, paper],
-    ['POST', `/api/papers/${list.data.papers[0].id}/unpublish`, {}],
-    ['POST', `/api/papers/${list.data.papers[0].id}/duplicate`, {}],
-    ['DELETE', `/api/papers/${list.data.papers[0].id}`],
+    ['GET', '/api/papers/locked/999999/info'],
+    ['GET', '/api/papers/locked/999999/file'],
+    ['POST', '/api/papers/locked/999999/key', {}],
     ['POST', '/api/papers/import?language=en-IN', {}],
+  ]) assert.notEqual((await h(method, url, body)).status, 403, `helper may: ${method} ${url}`);
+  // Helper: saves the unlocked paper, checks it, publishes it, and may delete only their own drafts.
+  const mine = await h('POST', '/api/papers', { ...paper, title: 'Official paper opened with the QR code' });
+  assert.equal(mine.status, 201);
+  assert.equal((await h('PUT', `/api/papers/${mine.data.paper.id}`, { ...paper, title: 'Official paper, checked' })).status, 200);
+  assert.equal((await h('POST', `/api/papers/${mine.data.paper.id}/publish`, {})).status, 200);
+  const draft = await h('POST', '/api/papers', paper);
+  assert.equal((await h('DELETE', `/api/papers/${draft.data.paper.id}`)).status, 200);
+  // Helper: cannot change the admin's papers.
+  for (const [method, url, body] of [
+    ['PUT', `/api/papers/${adminPaper.id}`, paper],
+    ['POST', `/api/papers/${adminPaper.id}/publish`, {}],
+    ['POST', `/api/papers/${adminPaper.id}/unpublish`, {}],
+    ['POST', `/api/papers/${adminPaper.id}/duplicate`, {}],
+    ['DELETE', `/api/papers/${adminPaper.id}`],
   ]) {
     const r = await h(method, url, body);
     assert.equal(r.status, 403, `helper: ${method} ${url}`);
@@ -470,9 +497,7 @@ test('roles: helpers only view papers; the admin / exam board makes them and see
   assert.equal((await h('GET', '/api/admin/sheets')).status, 403, 'helper cannot see the admin page');
   assert.equal((await h('GET', '/api/admin/logs/students')).status, 403);
   // Admin: makes and deletes papers, sees logs and sheets.
-  const made = await a('POST', '/api/papers', paper);
-  assert.equal(made.status, 201);
-  assert.equal((await a('DELETE', `/api/papers/${made.data.paper.id}`)).status, 200);
+  assert.equal((await a('DELETE', `/api/papers/${adminPaper.id}`)).status, 200);
   const sheets = await a('GET', '/api/admin/sheets');
   assert.equal(sheets.status, 200);
   assert.ok(Array.isArray(sheets.data.sheets));
