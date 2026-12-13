@@ -32,14 +32,27 @@ export async function api(method, url, body, { token } = {}) {
   return data;
 }
 
+/** Where each staff role starts: admin / exam board → logs & sheets, teacher → papers, helper → exam room. */
+export function homeFor(role) {
+  return role === 'admin' ? '/admin.html' : role === 'teacher' ? '/teacher.html' : '/dashboard.html';
+}
+
+/** Show only the menu links for this role (helper: exam room and students; admin / board: papers, board, logs). */
+export function showNavFor(role) {
+  for (const a of document.querySelectorAll('.nav-helper')) a.hidden = role !== 'helper';
+  for (const a of document.querySelectorAll('.nav-board')) a.hidden = role === 'helper';
+  for (const a of document.querySelectorAll('.nav-admin')) a.hidden = role !== 'admin';
+}
+
 /** For staff pages: returns the logged-in user or redirects to the login page. */
 export async function requireLogin(roles = []) {
   try {
     const { user } = await api('GET', '/api/auth/me');
     if (roles.length && !roles.includes(user.role) && user.role !== 'admin') {
-      location.replace(user.role === 'teacher' ? '/teacher.html' : '/dashboard.html');
+      location.replace(homeFor(user.role));
       return new Promise(() => {});
     }
+    showNavFor(user.role);
     return user;
   } catch {
     location.replace(`/login.html?next=${encodeURIComponent(location.pathname + location.search)}`);

@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, homeFor } from './api.js';
 import { $, showError } from './ui.js';
 
 const form = $('#login-form');
@@ -16,7 +16,7 @@ api('GET', '/api/config')
   .then((cfg) => {
     if (cfg.demo) {
       const box = $('#demo-hint');
-      for (const role of ['helper']) {
+      for (const role of ['helper', 'admin']) {
         const row = $(`#demo-${role}`);
         row.querySelector('.demo-user').textContent = cfg.demo[role];
         row.querySelector('.demo-pass').textContent = cfg.demo.password || '(see README)';
@@ -31,7 +31,7 @@ api('GET', '/api/config')
         $('#demo-pin').hidden = false;
         $('#demo-pin code').textContent = cfg.demo.pin;
       }
-      $('#demo-note').textContent = 'The helper makes question papers, registers students and runs the exam room.';
+      $('#demo-note').textContent = 'The helper registers students and runs the exam room (papers are view-only). The admin / exam board makes the question papers, sees the logs and downloads answer sheets.';
       // Coming from the start page's Helper button: show that row first.
       if (/dashboard\.html/.test(next() || '')) $('#demo-helper').classList.add('demo-pick');
       box.hidden = false;
@@ -48,7 +48,7 @@ function go(user) {
   const next = new URLSearchParams(location.search).get('next');
   // Only follow same-site relative paths.
   if (next && /^\/(?!\/)[\w\-./?=&%]*$/.test(next)) return location.replace(next);
-  location.replace(user.role === 'teacher' ? '/teacher.html' : '/dashboard.html');
+  location.replace(homeFor(user.role));
 }
 
 form.addEventListener('submit', async (e) => {

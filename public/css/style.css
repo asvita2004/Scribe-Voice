@@ -799,3 +799,14 @@ body.f-high-contrast { background: var(--bg); }
 .sheet .figure-wrap { max-width: 100%; border-color: #bbb; }
 @media print { .figure-wrap { break-inside: avoid; } }
 .figure-tools select { width: auto; flex: 0 1 340px; }
+
+/* Admin / exam board page */
+.admin-head { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+.admin-head h2 { margin: 0; }
+.admin-head input[type='search'] { flex: 0 1 320px; }
+.admin-log { list-style: none; padding: 0; margin: 0.75rem 0 0; max-height: 34rem; overflow: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
+.admin-log li { padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--line-soft); display: grid; grid-template-columns: 11rem 1fr; gap: 0.75rem; }
+.admin-log li:last-child { border-bottom: 0; }
+.admin-log .when { color: var(--muted); font-size: 0.9em; }
+.admin-log .warn { color: #9a3412; }
+@media (max-width: 640px) { .admin-log li { grid-template-columns: 1fr; gap: 0.15rem; } }

@@ -6,7 +6,8 @@ import { Recognizer, Speaker, recognitionSupported, RECOGNITION_ERRORS } from '.
 
 const user = await requireLogin(['teacher', 'helper']);
 $('#school-name').textContent = `${user.schoolName} · ${user.displayName}`;
-if (user.role !== 'teacher') for (const a of document.querySelectorAll('#nav-room, .nav-helper')) a.hidden = false; // helpers (who are also the teachers) and admins
+// Helpers can only look at papers; the admin / exam board (and teachers) make and change them.
+const readOnly = user.role === 'helper';
 $('#logout').addEventListener('click', logout);
 
 const speaker = new Speaker();
@@ -15,6 +16,12 @@ let dictating = null; // { rec, textarea, button }
 
 $('#language').replaceChildren(...LANGUAGES.map((l) => el('option', { value: l.code }, languageLabel(l.code))));
 if (!recognitionSupported) $('#dictate-note').textContent = 'Dictation needs Google Chrome. You can type questions here.';
+
+if (readOnly) {
+  $('#new-paper').hidden = true;
+  const intro = $('#list-view .page-head p');
+  if (intro) intro.textContent = 'Papers made by the admin / exam board. Helpers can view them; only the admin can change them.';
+}
 
 // ---------- List ----------
 async function loadList() {
@@ -41,7 +48,7 @@ async function loadList() {
             { class: 'row' },
             el('span', { class: `chip chip-${p.status}` }, p.status === 'published' ? 'Published' : 'Draft'),
             p.inUse ? el('span', { class: 'chip' }, 'Used in exams') : null,
-            el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => openPaper(p.id) }, p.inUse ? 'View' : 'Edit'),
+            el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => openPaper(p.id) }, readOnly || p.inUse ? 'View' : 'Edit'),
           ),
         ),
       ),
@@ -227,16 +234,19 @@ function fillForm(p) {
   $('#instructions').value = p.instructions || '';
   $('#questions').replaceChildren(...(p.questions?.length ? p.questions : [{ text: '', marks: '' }]).map((q) => questionRow(q)));
   renumber();
-  const locked = Boolean(p.inUse) || p.status === 'published';
+  const locked = readOnly || Boolean(p.inUse) || p.status === 'published';
   $('#locked-note').hidden = !locked;
-  $('#locked-note').textContent = p.inUse
+  $('#locked-note').textContent = readOnly
+    ? 'View only – helpers cannot change or delete question papers. The admin / exam board makes and changes them.'
+    : p.inUse
     ? 'This paper has been used in an exam, so it is locked to protect students’ answers. Use "Duplicate" to make an editable copy.'
     : 'This paper is published, so it is view-only – nobody can change a paper students are about to sit. To change it, press "Unpublish" first.';
   for (const x of $('#paper-form').querySelectorAll('input, textarea, select, #add-q, #import-btn, #open-builder, #qr-btn, #pkg-btn, .question-row button')) x.disabled = locked;
   $('#save').hidden = locked;
   $('#publish').hidden = locked || p.status === 'published';
-  $('#unpublish').hidden = p.status !== 'published';
-  $('#duplicate').hidden = !p.id;
+  $('#unpublish').hidden = readOnly || p.status !== 'published';
+  $('#duplicate').hidden = readOnly || !p.id;
+  $('.import-box').hidden = readOnly; // upload, question builder, QR code, encrypted file: admin / board only
   $('#delete').hidden = !p.id || locked;
   showError($('#form-error'), '');
 }

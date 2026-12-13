@@ -9,6 +9,7 @@ const sessionId = params.get('session');
 
 $('#print').addEventListener('click', () => window.print());
 if (token) $('#back').href = `/exam.html?t=${encodeURIComponent(token)}`;
+else if (params.get('from') === 'admin') $('#back').href = '/admin.html';
 
 async function load() {
   try {
@@ -27,6 +28,8 @@ function render(d) {
   document.title = `Answer sheet – ${d.student} – ${d.exam.title}`;
   $('#sheet').replaceChildren(...sheetParts(d));
   $('#sheet').hidden = false;
+  // Opened with Download PDF (admin page): the print dialog opens straight away – choose Save as PDF.
+  if (params.get('print') === '1') setTimeout(() => window.print(), 400);
 }
 
 load();

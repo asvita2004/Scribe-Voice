@@ -338,8 +338,21 @@ export const SAMPLE_PAPERS = [
   },
 ];
 
+/** The demo admin / exam board account: papers, logs and answer sheets. Added to older demo databases too. */
+function ensureDemoAdmin(db, { demoPassword, demoPin }) {
+  const school = db.prepare("SELECT id FROM schools WHERE name = 'Demo School' ORDER BY id LIMIT 1").get();
+  if (!school || db.prepare("SELECT 1 FROM helpers WHERE username = 'admin'").get()) return;
+  db.prepare(
+    `INSERT INTO helpers (school_id, username, display_name, role, password_hash, pin_hash, created_at)
+     VALUES (?, 'admin', 'Demo Admin (Board)', 'admin', ?, ?, ?)`,
+  ).run(school.id, bcrypt.hashSync(demoPassword, 10), bcrypt.hashSync(demoPin, 10), Date.now());
+}
+
 function seed(db, { demoPassword, demoPin }) {
-  if (db.prepare('SELECT COUNT(*) AS n FROM schools').get().n > 0) return addMissingSamplePapers(db);
+  if (db.prepare('SELECT COUNT(*) AS n FROM schools').get().n > 0) {
+    ensureDemoAdmin(db, { demoPassword, demoPin });
+    return addMissingSamplePapers(db);
+  }
   const now = Date.now();
   db.transaction(() => {
     const schoolId = db
@@ -353,6 +366,7 @@ function seed(db, { demoPassword, demoPin }) {
     );
     addStaff.run(schoolId, 'helper', 'Demo Helper', 'helper', pwHash, pinHash, now);
     const teacherId = addStaff.run(schoolId, 'teacher', 'Demo Teacher', 'teacher', pwHash, pinHash, now).lastInsertRowid;
+    addStaff.run(schoolId, 'admin', 'Demo Admin (Board)', 'admin', pwHash, pinHash, now);
 
     const addExam = db.prepare(
       `INSERT INTO examinations (school_id, title, subject, language, duration_min, instructions, status, created_by, created_at, updated_at)

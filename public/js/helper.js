@@ -4,6 +4,7 @@ import { $, el, toast, statusChip, profileLabel, languageLabel, formatTime, END_
 import { formatClock } from './timer.js';
 import { createProctor } from './proctor.js';
 import { encryptSheets, MIN_PASSWORD } from './sheetcrypto.js';
+import { EVENT_TEXT, HELPER_LOG } from './loglabels.js';
 
 const POLL_MS = 3000;
 const user = await requireLogin(['helper']);
@@ -187,34 +188,6 @@ async function showLog(s) {
   }
 }
 
-const EVENT_TEXT = {
-  session_created: 'Session created',
-  exam_started: 'Exam started',
-  question_accessed: (d) => `Opened question ${d?.question}`,
-  answer_saved: (d) => `Answer saved – question ${d?.question} (${d?.action?.replace(/_/g, ' ')})`,
-  answer_edited: (d) => `Answer edited – question ${d?.question} (${d?.action?.replace(/_/g, ' ')})`,
-  language_switched: (d) => `Language changed ${languageLabel(d?.from)} → ${languageLabel(d?.to)}`,
-  help_requested: 'Student asked for help',
-  help_acknowledged: 'Helper acknowledged help request',
-  exam_paused: 'Exam paused',
-  exam_resumed: 'Exam resumed',
-  exam_submitted: (d) => (d?.reason === 'time_up' ? 'Submitted automatically (time up)' : 'Submitted by student'),
-  exam_ended: 'Exam ended by helper',
-  time_expired: 'Time expired',
-  opened_on_device: (d) => (d?.via === 'join_code' ? 'Opened on student device (join code)' : 'Opened on helper device'),
-  helper_pin_failed: (d) => `Wrong helper PIN entered (${d?.action})`,
-  session_removed: 'Removed from the exam room',
-  left_fullscreen: '⚠ Left full screen',
-  left_exam_window: '⚠ Switched to another window',
-  returned_to_exam: 'Returned to the exam screen',
-  blocked_action: (d) => `Blocked: ${d?.kind || 'shortcut'}`,
-  face_verified: 'Face matched the registered photo',
-  face_mismatch: '⚠ Face did not match the registered photo',
-  face_missing: '⚠ No face seen by the camera',
-  multiple_faces: (d) => `⚠ ${d?.faces || 'Several'} faces seen by the camera`,
-  face_not_registered: 'No registered photo for this student',
-  face_override: 'Helper let the student in after a failed face check (PIN)',
-};
 function describe(e) {
   const t = EVENT_TEXT[e.event];
   const text = typeof t === 'function' ? t(e.detail) : t || e.event;
@@ -409,21 +382,7 @@ document.addEventListener(
   true,
 );
 
-// Helper log: logins, logouts and every exit from the locked exam room.
-const HELPER_LOG = {
-  logged_in: 'Logged in',
-  logged_out: 'Logged out',
-  login_failed: '⚠ Wrong password',
-  room_locked: '🔒 Exam room locked (students writing)',
-  room_unlocked: 'Exam room unlocked (everyone submitted)',
-  left_fullscreen: '⚠ Left full screen',
-  left_exam_window: '⚠ Left the exam room window',
-  returned_to_exam: 'Returned to the exam room',
-  blocked_action: (d) => `Blocked: ${d?.kind || 'shortcut'}`,
-  opened_exam_here: (d) => `Opened ${d?.kind || 'a student'}'s exam on this laptop`,
-  student_registered: (d) => `Registered ${d?.identifier || 'a student'}`,
-  student_face_deleted: (d) => `Deleted the face of ${d?.identifier || 'a student'}`,
-};
+
 $('#start-all').addEventListener('click', startEveryone);
 $('#helper-log-btn').addEventListener('click', async () => {
   const { activity } = await api('GET', '/api/helper/activity');

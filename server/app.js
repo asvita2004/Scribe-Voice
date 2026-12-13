@@ -18,6 +18,7 @@ import { createFaceService } from './services/faceService.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import { asyncHandler } from './util.js';
 import { createHelperRouter } from './routes/helper.js';
+import { createAdminRouter } from './routes/admin.js';
 import { createStudentRouter } from './routes/student.js';
 import { createPaperRouter } from './routes/papers.js';
 import { createBoardRouter } from './routes/board.js';
@@ -93,6 +94,7 @@ export function createApp(db, config) {
       demo: config.seedDemo
         ? {
             helper: 'helper',
+            admin: 'admin',
             teacher: 'teacher',
             ...(config.showDemoLogin !== false ? { password: config.demoPassword || 'demo1234', pin: config.demoPin || '2468' } : {}),
           }
@@ -111,6 +113,7 @@ export function createApp(db, config) {
   api.use('/helper', sessionMiddleware, createHelperRouter(services));
   api.use('/papers', sessionMiddleware, createPaperRouter(services));
   api.use('/board', sessionMiddleware, createBoardRouter(services));
+  api.use('/admin', sessionMiddleware, createAdminRouter(services));
 
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
 

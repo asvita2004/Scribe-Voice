@@ -20,6 +20,19 @@ const until = (fn, ms = 4000) =>
 
 // ---------------------------------------------------------------- teacher
 let openedEditor = false;
+// A helper sees the papers but cannot change them (the admin / exam board makes them).
+const HELPER_PAPERS = [
+  {
+    el: '#paper-list',
+    title: 'Question papers (view only)',
+    text: 'The papers made by the admin / exam board. Press View to read a paper. Only published papers can be chosen for a student. Helpers cannot change or delete papers.',
+    before: async () => {
+      if (isHidden('#list-view')) click('#back');
+      await until(() => document.querySelector('#paper-list li'));
+    },
+  },
+];
+
 const TEACHER = [
   {
     el: '#new-paper',
@@ -189,7 +202,9 @@ const TOURS = {
     noButton: true,
   },
   '/teacher.html': {
-    steps: TEACHER,
+    get steps() {
+      return isHidden('#new-paper') ? HELPER_PAPERS : TEACHER;
+    },
     ready: () => until(() => document.querySelector('#paper-list li')),
     onEnd: () => {
       // Leave the page as it was: close the empty editor the tour opened.

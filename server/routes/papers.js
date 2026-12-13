@@ -1,7 +1,7 @@
 // Teacher paper builder API.
 import express from 'express';
 import { requireStaff } from '../auth.js';
-import { asyncHandler, integer, oneOf } from '../util.js';
+import { HttpError, asyncHandler, integer, oneOf } from '../util.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { extractPaperText } from '../services/paperImport.js';
 import { parsePaper } from '../services/paperParser.js';
@@ -12,6 +12,14 @@ export function createPaperRouter(services) {
   const { papers, wispr, importOptions } = services;
   const router = express.Router();
   router.use(requireStaff('teacher', 'helper'));
+  // Helpers can only see the papers (the list and one paper). Making, uploading, changing, publishing,
+  // deleting and unlocking papers is for the admin / exam board (and teacher accounts).
+  router.use((req, res, next) => {
+    if (req.user.role === 'helper' && !(req.method === 'GET' && /^\/(\d+)?$/.test(req.path))) {
+      return next(new HttpError(403, 'Only the admin / exam board can change question papers. Helpers can view them.'));
+    }
+    next();
+  });
 
   const id = (req) => integer(req.params.id, { name: 'Paper id', min: 1, max: Number.MAX_SAFE_INTEGER });
 

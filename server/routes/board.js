@@ -9,8 +9,8 @@ import { rateLimit } from '../middleware/rateLimit.js';
 export function createBoardRouter(services) {
   const { papers } = services;
   const router = express.Router();
-  // Demo: any staff login may use the board page. In real use only the exam board would have this page.
-  router.use(requireStaff());
+  // Only the admin / exam board (and teacher accounts) may lock board papers.
+  router.use(requireStaff('teacher'));
 
   const header = (req, name) => {
     try {

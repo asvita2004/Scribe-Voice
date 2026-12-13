@@ -38,9 +38,10 @@ function client(extra = {}) {
     return { status: res.status, data: type.includes('json') ? await res.json() : new Uint8Array(await res.arrayBuffer()) };
   };
 }
+// The admin / exam board locks and unlocks board papers (helpers only view papers).
 async function helper() {
   const h = client();
-  await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  await h('POST', '/api/auth/login', { username: 'admin', password: 'demo1234' });
   return h;
 }
 test('QR key: the board stores only the locked file; the school downloads it to unlock in the browser', async () => {

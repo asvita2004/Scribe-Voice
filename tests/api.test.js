@@ -53,9 +53,9 @@ function client() {
   };
 }
 
-async function loggedInHelper() {
+async function loggedInHelper(username = 'helper') {
   const h = client();
-  const r = await h('POST', '/api/auth/login', { username: 'helper', password: 'demo1234' });
+  const r = await h('POST', '/api/auth/login', { username, password: 'demo1234' });
   assert.equal(r.status, 200);
   return h;
 }
@@ -392,7 +392,7 @@ test('teacher builds, publishes and protects papers', async () => {
 });
 
 test('figure questions: picture and answer type saved; map needs a picture; a map answer is saved word for word', async () => {
-  const h = await loggedInHelper();
+  const h = await loggedInHelper('admin'); // the admin / exam board makes papers (and may run the room too)
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const base = { title: 'Geography map test', subject: 'Social Science', language: 'en-IN', durationMin: 20 };
   const bad = await h('POST', '/api/papers', { ...base, questions: [{ text: 'Mark Chennai on the map.', marks: 2, answerKind: 'map' }] });
@@ -444,4 +444,43 @@ test('proctoring: leaving full screen is logged and shown on the dashboard until
   assert.equal(s.proctor.exits, 1);
   const log = (await h('GET', `/api/helper/sessions/${id}/log`)).data.log.map((e) => e.event);
   assert.ok(['left_fullscreen', 'returned_to_exam', 'blocked_action'].every((e) => log.includes(e)));
+});
+
+test('roles: helpers only view papers; the admin / exam board makes them and sees logs and answer sheets', async () => {
+  const h = await loggedInHelper();
+  const a = await loggedInHelper('admin');
+  const paper = { title: 'Role test paper', subject: 'Science', language: 'en-IN', durationMin: 10, questions: [{ text: 'What is water made of?', marks: 2 }] };
+  // Helper: can list and open papers, nothing else.
+  const list = await h('GET', '/api/papers');
+  assert.equal(list.status, 200);
+  assert.equal((await h('GET', `/api/papers/${list.data.papers[0].id}`)).status, 200, 'helper can view a paper');
+  for (const [method, url, body] of [
+    ['POST', '/api/papers', paper],
+    ['PUT', `/api/papers/${list.data.papers[0].id}`, paper],
+    ['POST', `/api/papers/${list.data.papers[0].id}/unpublish`, {}],
+    ['POST', `/api/papers/${list.data.papers[0].id}/duplicate`, {}],
+    ['DELETE', `/api/papers/${list.data.papers[0].id}`],
+    ['POST', '/api/papers/import?language=en-IN', {}],
+  ]) {
+    const r = await h(method, url, body);
+    assert.equal(r.status, 403, `helper: ${method} ${url}`);
+    assert.match(r.data.error, /admin/);
+  }
+  assert.equal((await h('GET', '/api/board/locked')).status, 403, 'helper cannot use the board page');
+  assert.equal((await h('GET', '/api/admin/sheets')).status, 403, 'helper cannot see the admin page');
+  assert.equal((await h('GET', '/api/admin/logs/students')).status, 403);
+  // Admin: makes and deletes papers, sees logs and sheets.
+  const made = await a('POST', '/api/papers', paper);
+  assert.equal(made.status, 201);
+  assert.equal((await a('DELETE', `/api/papers/${made.data.paper.id}`)).status, 200);
+  const sheets = await a('GET', '/api/admin/sheets');
+  assert.equal(sheets.status, 200);
+  assert.ok(Array.isArray(sheets.data.sheets));
+  for (const s of sheets.data.sheets) assert.ok(['submitted', 'ended'].includes(s.status) && s.student && s.paper);
+  const staff = await a('GET', '/api/admin/logs/staff');
+  assert.ok(staff.data.log.some((e) => e.event === 'logged_in'), 'helper logins are in the staff log');
+  const students = await a('GET', '/api/admin/logs/students');
+  assert.equal(students.status, 200);
+  for (const e of students.data.log) assert.ok(e.student && e.paper && e.event);
+  assert.equal((await client()('GET', '/api/admin/sheets')).status, 401, 'login needed');
 });

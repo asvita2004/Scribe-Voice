@@ -4,7 +4,7 @@ import { $, el, showError, formatDateTime, languageLabel } from './ui.js';
 import { LANGUAGES } from './languages.js';
 import { lockFile, qrText } from './sealcrypto.js';
 
-await requireLogin();
+await requireLogin(['teacher']);
 $('#logout').addEventListener('click', logout);
 $('#lock-language').replaceChildren(...LANGUAGES.map((l) => el('option', { value: l.code }, languageLabel(l.code))));
 const err = $('#lock-error');
