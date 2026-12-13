@@ -11,6 +11,9 @@ import { AnswerBuffer } from './editor.js';
 import { ExamTimer, formatClock } from './timer.js';
 import { languageInfo, languageLabel, optionLabel } from './languages.js';
 import { createProctor } from './proctor.js';
+import { mathify, speakMaths, isMathsSubject, needsHelp } from './maths.js';
+import { figureCommand, parseFigure, speakItem } from './grid.js';
+import { renderFigure } from './figureview.js';
 
 const token = new URLSearchParams(location.search).get('t');
 const POLL_MS = 4000;
@@ -38,7 +41,13 @@ const S = {
   sayGen: 0,
   speaking: false,
   lastNotWriting: 0,
+  maths: false, // maths mode: spoken operators become symbols (on by itself for a Maths paper)
+  figureLast: null, // the mark last placed or moved on a figure question (for "Hey, little right")
 };
+
+// Figure questions: a picture with a grid; the student marks places (map) or draws (diagram) by voice.
+const figureMode = (q = question()) => (q.answerKind === 'map' || q.answerKind === 'draw' ? q.answerKind : null);
+const mathsOn = () => S.maths && !figureMode();
 
 /**
  * Command mode by default: once the exam starts the microphone listens for "Hey" + a command for EVERY
@@ -75,6 +84,7 @@ async function init() {
   S.features = data.session.profile.features;
   S.lang = data.session.language;
   S.examLang = data.exam.language;
+  S.maths = isMathsSubject(data.exam.subject);
   S.index = Math.min(data.session.currentQuestion || 0, S.questions.length - 1);
   S.helpState = data.help.state;
   for (const q of S.questions) S.buffers.set(q.id, new AnswerBuffer(data.answers[q.id] || ''));
@@ -374,9 +384,29 @@ function renderQuestion() {
   opts.replaceChildren(...options.map((o, i) => el('li', {}, el('span', { class: 'opt-label' }, `(${optionLabel(S.examLang, i)})`), o)));
   $('#answer').value = buffer().text;
   $('#interim').textContent = '';
+  S.figureLast = null;
+  refreshFigure();
+  const mode = figureMode(q);
+  $('#figure-help').hidden = !mode;
+  $('#figure-help').textContent =
+    mode === 'map'
+      ? 'Mark places by voice: "Hey, mark Chennai at right side of D7". Then "Hey, little right / left / up / down", "Hey, move Chennai to E7", "Hey, remove Chennai", "Hey, read my marks".'
+      : mode === 'draw'
+        ? 'Draw by voice: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, draw line from B2 to D2", "Hey, draw circle at C3 big", "Hey, label C3 nucleus", "Hey, little right", "Hey, read my drawing".'
+        : '';
+  $('#maths-chip').hidden = !mathsOn();
   $$('[data-action=prevQuestion]').forEach((b) => (b.disabled = S.index === 0));
   $$('[data-action=nextQuestion]').forEach((b) => (b.disabled = S.index === S.questions.length - 1));
   if (S.features.autoScroll) window.scrollTo({ top: 0 });
+}
+
+/** The question's picture with the grid and the student's marks (redrawn after every change). */
+function refreshFigure() {
+  const q = question();
+  const box = $('#q-figure');
+  const show = Boolean(q.figure) || q.answerKind === 'draw';
+  box.hidden = !show;
+  if (show) renderFigure(box, { figure: q.figure, answer: figureMode(q) ? buffer().text : '', grid: Boolean(figureMode(q)), title: `Picture for question ${q.number}` });
 }
 
 function highlightWord(charIndex) {
@@ -460,6 +490,7 @@ function commit(newText, action, { chunkStart = null } = {}) {
     a.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   queueSave(question().id, buf.text, action);
+  refreshFigure();
   return true;
 }
 
@@ -547,8 +578,11 @@ function handleInterim(text, lang = 'en-IN') {
 /** Add dictated words to the answer – only if they were recognised in the student's own language. */
 function appendAnswer(text) {
   if (!resultIsAnswerLanguage()) return;
+  const spokenWords = text;
+  if (mathsOn()) text = mathify(text).text;
   const r = edit.appendDictation(buffer().text, text);
   commit(r.text, 'dictation', { chunkStart: r.chunkStart });
+  if (mathsOn() && S.natural && needsHelp(text)) mathsSecondLook(question().id, spokenWords, text);
 }
 
 function handleSpeech(text, confidence, lang = 'en-IN') {
@@ -727,6 +761,16 @@ async function fullscreenByVoice() {
 
 const ACTIONS = {
   fullscreen: () => fullscreenByVoice(),
+  async mathsOn() {
+    S.maths = true;
+    renderQuestion();
+    return say('Maths mode on. Say plus, minus, into, divided by, equals, square, root. They are written as symbols.', { lang: 'en-IN' });
+  },
+  async mathsOff() {
+    S.maths = false;
+    renderQuestion();
+    return say('Maths mode off.', { lang: 'en-IN' });
+  },
   async readQuestion({ number } = {}) {
     if (number != null) {
       if (number < 1 || number > S.questions.length) return say(msg('noSuchQuestion', { n: number, total: S.questions.length }));
@@ -775,6 +819,10 @@ const ACTIONS = {
     return say(msg('deletedSentence'));
   },
   async replace({ old, new: neu, oldCandidates }) {
+    if (mathsOn()) {
+      oldCandidates = [...(oldCandidates || [old]), mathify(old).text];
+      neu = mathify(neu).text;
+    }
     const r = edit.replaceWords(buffer().text, oldCandidates || [old], neu);
     if (!r.count) return say(msg('notFound', { old }), { lang: S.lang });
     commit(r.text, 'replace');
@@ -795,19 +843,25 @@ const ACTIONS = {
     if (!buf.undo()) return say(msg('nothingToUndo'));
     $('#answer').value = buf.text;
     queueSave(question().id, buf.text, 'undo');
+    refreshFigure();
     return say(msg('undone'));
   },
   async readAnswer() {
     const text = buffer().text.trim();
     if (!text) return say(msg('answerEmpty', { n: question().number }));
     await say(msg('answerIntro', { n: question().number }));
-    return say(text, { lang: S.lang });
+    if (figureMode()) {
+      const { items, other } = parseFigure(text);
+      if (other.trim()) await say(other, { lang: S.lang });
+      return say(items.length ? `${items.length} marked. ${items.map(speakItem).join('. ')}.` : 'Nothing is marked yet.', { lang: 'en-IN' });
+    }
+    return say(mathsOn() ? speakMaths(text) : text, { lang: S.lang });
   },
   async readLastLine() {
     const line = edit.lastSentence(buffer().text, buffer().lastChunkStart);
     if (!line) return say(msg('answerEmpty', { n: question().number }));
     await say(msg('lastLine'));
-    return say(line, { lang: S.lang });
+    return say(mathsOn() ? speakMaths(line) : line, { lang: S.lang });
   },
   async timeLeft() {
     const r = timer.current();
@@ -887,7 +941,39 @@ async function execute(cmd) {
   if (cmd.dictation && TRAILING_DICTATION.has(cmd.action) && S.dictating) appendAnswer(cmd.dictation);
 }
 
+/**
+ * Maths safety net: a word the list does not know sits between two numbers ("5 multiplication 3"). The server
+ * asks the language model and returns its version only if every number and letter is unchanged. The chunk is
+ * then swapped in place (only if the student has not changed it meanwhile), and kept in the edit history.
+ */
+async function mathsSecondLook(qid, spokenWords, written) {
+  let out = null;
+  try {
+    out = await api('POST', '/api/student/voice/maths', { text: spokenWords }, { token });
+  } catch {
+    return;
+  }
+  const better = out?.text;
+  const buf = S.buffers.get(qid);
+  if (!better || better === written || !buf || question().id !== qid || !buf.text.endsWith(written)) return;
+  commit(buf.text.slice(0, buf.text.length - written.length) + better, 'replace');
+}
+
+/** "Hey, mark Chennai at right side of D7", "Hey, little right", "Hey, draw line from B2 to D2" … */
+async function figureVoice(phrase) {
+  const mode = figureMode();
+  if (!mode || S.awaitingConfirm) return false;
+  const r = figureCommand(buffer().text, phrase || '', { mode, last: S.figureLast });
+  if (!r) return false;
+  S.figureLast = r.last;
+  if (r.text !== buffer().text) commit(r.text, 'figure');
+  $('#assistant-says').textContent = r.say;
+  await say(r.say, { lang: 'en-IN', remember: false });
+  return true;
+}
+
 async function runCommand(phrase) {
+  if (await figureVoice(phrase)) return;
   let cmd = S.parser.parse(phrase || '');
   if (!cmd) {
     const n = await understand(phrase);
@@ -1403,6 +1489,7 @@ function bindUi() {
   $('#answer').addEventListener('input', (e) => {
     if (e.target.readOnly || S.status !== 'active') return;
     buffer().apply(e.target.value, { manual: true });
+    if (figureMode()) refreshFigure();
     setSaveState(t('saving'));
     clearTimeout(manualTimer);
     const qid = question().id;

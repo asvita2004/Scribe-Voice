@@ -160,6 +160,8 @@ async function showPaper(s) {
           {},
           el('p', { class: 'paper-q' }, q.text, q.marks ? el('span', { class: 'muted small' }, ` (${q.marks} ${Number(q.marks) === 1 ? 'mark' : 'marks'})`) : null),
           q.options?.length ? el('ol', { class: 'paper-options', type: 'a' }, ...q.options.map((o) => el('li', {}, o))) : null,
+          q.figure ? el('img', { class: 'figure-thumb', src: q.figure, alt: `Picture for question ${q.number}` }) : null,
+          q.answerKind === 'map' ? el('p', { class: 'small muted' }, '🗺 Answered by marking places on the picture (grid)') : q.answerKind === 'draw' ? el('p', { class: 'small muted' }, '✏ Answered by drawing / labelling by voice (grid)') : null,
         ),
       ),
     );

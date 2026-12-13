@@ -21,6 +21,12 @@ async function fakeSarvam(url, init) {
     return Response.json({ request_id: 'y', transcript: 'ஒளிச்சேர்க்கை என்பது, தாவரங்கள் 3.5 முறை.', language_code: lang });
   }
   if (url.endsWith('/chat/completions')) {
+    const msgs = JSON.parse(init.body).messages;
+    if (/maths answer/.test(msgs[0].content)) {
+      // an honest reply, and one that "corrects" the student's answer (must be rejected)
+      const said = msgs[1].content;
+      return Response.json({ choices: [{ message: { content: said.includes('fifteen') ? '{"maths":"5 × 3 = 15"}' : '{"maths":"5 × 3 = 16"}' } }] });
+    }
     return Response.json({ choices: [{ message: { content: '{"action":"startDictation","number":0,"old":"","new":"","dictation":""}' } }] });
   }
   return new Response('{}', { status: 404 });
@@ -144,6 +150,13 @@ test('unsupported language and missing token are rejected; disabled server answe
   assert.equal(noTok.status, 401);
   const off = await post(offBase, '/api/student/voice/tts', offToken, JSON.stringify({ text: 'hi', lang: 'en-IN' }));
   assert.equal(off.status, 501);
+});
+
+test('maths safety net: the AI may only write symbols – a reply that changes a number is thrown away', async () => {
+  const ok = await (await post(base, '/api/student/voice/maths', token, JSON.stringify({ text: '5 multiplication 3 equals fifteen' }))).json();
+  assert.equal(ok.text, '5 × 3 = 15');
+  const cheat = await (await post(base, '/api/student/voice/maths', token, JSON.stringify({ text: '5 multiplication 3 equals 15' }))).json();
+  assert.equal(cheat.text, null, 'the model wrote 16 – rejected, the student keeps their own answer');
 });
 
 test('natural command route: "start the exam" → startDictation; off without a key', async () => {

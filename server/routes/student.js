@@ -5,6 +5,8 @@ import { HttpError, asyncHandler, badRequest, integer, text } from '../util.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { buildAnswerSheet } from './sheet.js';
 
+import { mathsGuard } from '../../public/js/maths.js';
+
 export function createStudentRouter(services) {
   const { exams, answers, assists, integrity, verifyPin, voice, intent } = services;
   const router = express.Router();
@@ -59,6 +61,21 @@ export function createStudentRouter(services) {
       questionCount: Math.min(500, Math.max(1, Number(c.questionCount) || 1)),
     });
     res.json(out);
+  }));
+
+  // Maths mode safety net. Only the dictated maths words are sent; the reply is accepted only if every number
+  // and letter is exactly what the student said (mathsGuard) – otherwise the word-list result stays.
+  router.post('/voice/maths', voiceLimiter, asyncHandler(async (req, res) => {
+    voiceOpen(req);
+    const spokenText = String(req.body?.text || '').slice(0, 300);
+    if (!intent?.enabled) return res.json({ text: null });
+    let candidate = '';
+    try {
+      candidate = await intent.mathsFormat(spokenText);
+    } catch {
+      return res.json({ text: null });
+    }
+    res.json({ text: mathsGuard(spokenText, candidate) });
   }));
 
   // Proctoring reports from the exam page (full screen left, window switched, returned, blocked copy/paste).

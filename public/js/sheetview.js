@@ -1,6 +1,16 @@
 // Layout of one answer sheet. Shared by /sheet.html (one sheet) and /open-sheets.html (an encrypted file).
 import { optionLabel } from './languages.js';
 import { el, languageLabel, formatDateTime, formatDuration, END_REASONS } from './ui.js';
+import { renderFigure } from './figureview.js';
+
+/** The question's picture; for map / drawing answers, with the grid and the student's marks on it. */
+function figureOf(q) {
+  const marked = q.answerKind === 'map' || q.answerKind === 'draw';
+  if (!q.figure && !marked) return null;
+  const box = el('div', { class: 'figure-box' });
+  renderFigure(box, { figure: q.figure, answer: marked ? q.answer : '', grid: marked, title: `Question ${q.number}${marked ? ' with the student’s marks' : ''}` });
+  return box;
+}
 
 export function sheetParts(d) {
   const s = d.session;
@@ -32,6 +42,7 @@ export function sheetParts(d) {
         q.type === 'mcq' && q.options?.length
           ? el('p', { class: 'small', lang: d.exam.language }, q.options.map((o, i) => `(${optionLabel(d.exam.language, i)}) ${o}`).join('   '))
           : null,
+        figureOf(q),
         q.answer.trim()
           ? el('div', { class: 'answer', lang: s.language, dir: 'auto' }, q.answer)
           : el('div', { class: 'answer empty-answer' }, 'No answer given.'),

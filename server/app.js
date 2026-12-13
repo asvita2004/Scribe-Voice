@@ -60,7 +60,7 @@ export function createApp(db, config) {
   app.locals.sessionStore = store;
 
   app.use(securityHeaders);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '16mb' })); // question papers can carry pictures (maps, diagrams)
 
   const sessionMiddleware = session({
     name: 'pe.sid',

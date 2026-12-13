@@ -11,6 +11,7 @@ export const ANSWER_ACTIONS = Object.freeze([
   'full_stop',
   'undo',
   'manual_edit',
+  'figure', // a mark placed, moved or removed on a figure question (map / diagram)
 ]);
 
 export const MAX_ANSWER_LENGTH = 20000;

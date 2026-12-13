@@ -5,6 +5,7 @@ import { asyncHandler, integer, oneOf } from '../util.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { extractPaperText } from '../services/paperImport.js';
 import { parsePaper } from '../services/paperParser.js';
+import { attachFigures } from '../services/paperFigures.js';
 import { LANGUAGE_CODES } from '../../public/js/languages.js';
 
 export function createPaperRouter(services) {
@@ -31,13 +32,20 @@ export function createPaperRouter(services) {
       } catch {
         /* keep default */
       }
-      const { text, method, notes } = await extractPaperText(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), {
+      const { text, method, notes, figures } = await extractPaperText(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), {
         name,
         mime: req.get('Content-Type'),
         language,
         ...importOptions,
       });
-      const parsed = parsePaper(text, { keep });
+      const parsed = attachFigures(parsePaper(text, { keep }), figures);
+      if (parsed.figuresFound) {
+        notes.push(
+          parsed.figuresAttached === parsed.figuresFound
+            ? `Found ${parsed.figuresFound} picture(s) and put each with its question – check them, and choose "Mark places on the picture" for map questions.`
+            : `Found ${parsed.figuresFound} picture(s); ${parsed.figuresAttached} were put with their question. Add the others with 🖼 Add picture.`,
+        );
+      }
       res.json({ ...parsed, method, notes });
     }),
   );

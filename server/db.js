@@ -204,6 +204,12 @@ const MIGRATIONS = [
   ALTER TABLE locked_papers ADD COLUMN release_at INTEGER;
   ALTER TABLE locked_papers ADD COLUMN release_key TEXT;
   `,
+  // v7 – figure questions: a picture shown with the question (map, diagram, photo) and how it is answered:
+  // 'text' (written), 'map' (mark places on a grid over the picture) or 'draw' (draw on a grid by voice).
+  `
+  ALTER TABLE examination_questions ADD COLUMN figure TEXT;
+  ALTER TABLE examination_questions ADD COLUMN answer_kind TEXT NOT NULL DEFAULT 'text';
+  `,
 ];
 
 export function openDatabase(dataDir, { seedDemo = true, demoPassword = 'demo1234', demoPin = '2468' } = {}) {

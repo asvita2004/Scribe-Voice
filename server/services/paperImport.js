@@ -6,6 +6,7 @@
 // The text then goes through paperParser.js. Nothing is reworded by AI: OCR only turns the image into text.
 import mammoth from 'mammoth';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { pdfTextWithFigures, docxTextWithFigures } from './paperFigures.js';
 
 const MAX_OCR_PAGES = 20;
 
@@ -112,13 +113,20 @@ async function ocr(buffer, { name, mime, language, apiKey, fetchImpl = fetch, po
 }
 
 /**
- * @returns {{ text: string, method: 'word'|'pdf-text'|'ocr'|'text', notes: string[] }}
+ * @returns {{ text: string, method: 'word'|'pdf-text'|'ocr'|'text', notes: string[], figures: string[] }}
+ * figures: pictures found in the file; the text carries a marker where each one belongs (see paperFigures.js).
  */
 export async function extractPaperText(buffer, { name, mime, language, apiKey, fetchImpl }) {
   if (!buffer?.length) throw fail(400, 'The file is empty.');
   const kind = fileKind(name, mime);
   const notes = [];
   if (kind === 'docx') {
+    // Pictures (maps, diagrams) are taken from the file too; a document without pictures is read as before.
+    const withFigures = await docxTextWithFigures(buffer, mammoth).catch((e) => {
+      console.warn('[import] pictures in the Word file could not be read:', e?.message);
+      return null;
+    });
+    if (withFigures) return { text: withFigures.text, method: 'word', notes, figures: withFigures.figures };
     const { value } = await mammoth.extractRawText({ buffer }).catch(() => {
       throw fail(400, 'This Word file could not be opened.');
     });
@@ -137,6 +145,12 @@ export async function extractPaperText(buffer, { name, mime, language, apiKey, f
     if (parsed) {
       const letters = (parsed.text.match(/\p{L}/gu) || []).length;
       if (letters >= 40 * parsed.pages && !looksGarbled(parsed.text, language)) {
+        // Pictures with their place on the page; if that fails, the text alone (as before).
+        const withFigures = await pdfTextWithFigures(buffer).catch((e) => {
+          console.warn('[import] pictures in the PDF could not be read:', e?.message);
+          return null;
+        });
+        if (withFigures?.figures.length) return { text: withFigures.text, method: 'pdf-text', notes, figures: withFigures.figures };
         return { text: parsed.text, method: 'pdf-text', notes };
       }
     }

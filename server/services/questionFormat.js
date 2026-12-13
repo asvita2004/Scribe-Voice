@@ -8,5 +8,14 @@ export function questionFromRow(r) {
       options = null;
     }
   }
-  return { id: r.id, number: r.position, text: r.text, marks: r.marks, type: r.type || 'long', options };
+  return {
+    id: r.id,
+    number: r.position,
+    text: r.text,
+    marks: r.marks,
+    type: r.type || 'long',
+    options,
+    figure: r.figure || null, // picture shown with the question (data URL)
+    answerKind: r.answer_kind || 'text', // 'text' | 'map' | 'draw'
+  };
 }

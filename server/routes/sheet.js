@@ -25,7 +25,7 @@ export function buildAnswerSheet(services, s) {
       extraTimeSec: s.extra_time_sec,
       timeUsedSec: d.timing.elapsed,
     },
-    questions: d.questions.map((q) => ({ number: q.number, text: q.text, marks: q.marks, type: q.type, options: q.options, answer: answers[q.id] || '' })),
+    questions: d.questions.map((q) => ({ number: q.number, text: q.text, marks: q.marks, type: q.type, options: q.options, figure: q.figure, answerKind: q.answerKind, answer: answers[q.id] || '' })),
     integrity: {
       edits: services.answers.editCount(s.id),
       helpRequests: services.assists.count(s.id),

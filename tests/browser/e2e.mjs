@@ -875,6 +875,74 @@ try {
   await shot('21c-open-sheets', { width: 1280, height: 900, mobile: false });
   step('answer sheets: encrypted with a password in the helper browser, downloaded as one file, opened only with the password');
 
+  // ---------- maths mode, map and diagram questions by voice ----------
+  const fig = JSON.parse(await evaluate(`(async () => {
+    const H = { 'X-PE': '1', 'Content-Type': 'application/json' };
+    const c = document.createElement('canvas');
+    c.width = 400; c.height = 400;
+    const g = c.getContext('2d');
+    g.fillStyle = '#cfe8cf'; g.fillRect(0, 0, 400, 400);
+    g.fillStyle = '#7fb3d5'; g.beginPath(); g.moveTo(120, 20); g.lineTo(380, 60); g.lineTo(300, 380); g.lineTo(60, 300); g.fill();
+    const map = c.toDataURL('image/png');
+    const paper = (await (await fetch('/api/papers', { method: 'POST', headers: H, body: JSON.stringify({
+      title: 'Maths and maps', subject: 'Mathematics', language: 'en-IN', durationMin: 30,
+      questions: [
+        { text: 'Write the equation.', marks: 2 },
+        { text: 'Mark Chennai on the map.', marks: 2, answerKind: 'map', figure: map },
+        { text: 'Draw a circuit with a battery and a bulb.', marks: 3, answerKind: 'draw' },
+      ] }) })).json()).paper;
+    await fetch('/api/papers/' + paper.id + '/publish', { method: 'POST', headers: H, body: '{}' });
+    const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: 'Roll 606', profiles: ['motor'], language: 'en-IN', examId: paper.id, durationMin: 30 }) })).json()).session;
+    await fetch('/api/helper/sessions/' + s.id + '/start', { method: 'POST', headers: H, body: '{}' });
+    const { url } = await (await fetch('/api/helper/sessions/' + s.id + '/open', { method: 'POST', headers: H, body: '{}' })).json();
+    return JSON.stringify({ id: s.id, url });
+  })()`));
+  await go(fig.url);
+  await waitFor('!document.querySelector("#begin-overlay").hidden', 'maths exam page');
+  await evaluate(`document.querySelector('#begin-btn').click()`);
+  await waitFor('document.querySelector("#q-text")?.textContent === "Write the equation."', 'question 1');
+  assert.equal(await evaluate('document.querySelector("#maths-chip").hidden'), false, 'Maths paper: maths mode on by itself');
+  await speak('hey start');
+  await speak('two x square plus five into three equals twenty');
+  await waitFor('document.querySelector("#answer").value === "2x² + 5 × 3 = 20"', 'maths words written as symbols');
+  await speak('hey stop');
+  await speak('hey read my answer');
+  await waitFor('window.__said.some((t) => t.includes("2 x squared plus 5 times 3 equals 20"))', 'symbols read back as words');
+  step('maths: spoken operators become symbols ("two x square plus five into three equals twenty" → 2x² + 5 × 3 = 20) and are read back as words');
+
+  await speak('hey next question');
+  await waitFor('document.querySelector("#q-text").textContent === "Mark Chennai on the map."', 'map question');
+  await waitFor('!document.querySelector("#q-figure").hidden && document.querySelector("#q-figure img") && document.querySelectorAll("#q-figure svg line").length >= 18', 'map with the grid');
+  assert.equal(await evaluate('document.querySelector("#maths-chip").hidden'), true, 'maths mode is not used on a map');
+  await speak('hey mark Chennai at right side of D7');
+  await waitFor('/^📍 Chennai — D7 right ⟨/u.test(document.querySelector("#answer").value)', 'Chennai placed at D7 right');
+  await waitFor('[...document.querySelectorAll("#q-figure svg text")].some((t) => t.textContent === "Chennai")', 'pin drawn on the map');
+  const y1 = await evaluate('document.querySelector("#q-figure svg circle").getAttribute("cy")');
+  await speak('hey little up');
+  await waitFor(`document.querySelector("#q-figure svg circle").getAttribute("cy") !== "${y1}"`, 'pin moved up a little');
+  assert.ok(Number(await evaluate('document.querySelector("#q-figure svg circle").getAttribute("cy")')) < Number(y1), 'moved up');
+  await speak('hey read my marks');
+  await waitFor('window.__said.some((t) => /1 marked\. Chennai at D7/.test(t))', 'marks read back');
+  await shot('22a-map-question', { width: 1280, height: 900, mobile: false });
+  step('map: "Hey, mark Chennai at right side of D7" places a pin on the grid; "Hey, little up" moves it; "Hey, read my marks"');
+
+  await speak('hey next question');
+  await waitFor('document.querySelector("#q-text").textContent.startsWith("Draw a circuit")', 'drawing question');
+  await waitFor('!document.querySelector("#q-figure").hidden && document.querySelector("#q-figure .figure-blank")', 'blank page with the grid');
+  for (const c of ['hey add battery at B2', 'hey add bulb at F2', 'hey connect battery to bulb', 'hey label D3 current flows']) await speak(c);
+  await waitFor('document.querySelector("#answer").value.split("\\n").length === 4', 'four drawing steps saved');
+  assert.match(await answer(), /✏ battery — B2[\s\S]*✏ bulb — F2[\s\S]*✏ line — B2 → F2[\s\S]*🏷 current flows — D3/u);
+  await shot('22b-draw-question', { width: 1280, height: 900, mobile: false });
+  step('diagram: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, label D3 current flows" draw on the grid');
+
+  // The answer sheet shows the map with the student's pin, and the drawing.
+  await evaluate(`fetch('/api/helper/sessions/${fig.id}/end', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: '{}' })`);
+  await go(`/sheet.html?session=${fig.id}`);
+  await waitFor('document.querySelectorAll("#sheet .figure-wrap").length === 2 && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Chennai")', 'answer sheet shows the map with the pin and the drawing');
+  assert.ok((await evaluate('document.querySelector("#sheet").textContent')).includes('2x² + 5 × 3 = 20'));
+  await shot('22c-sheet-figures', { width: 1280, height: 900, mobile: false });
+  step('answer sheet: maps and drawings shown with the student\'s marks; maths written with symbols');
+
   // ---------- teacher ----------
   // Still logged in as the helper: opened from the tour, the login page must show anyway (not skip ahead).
   // From the start page's Teacher button: login page with demo accounts, guided tour starts there.

@@ -391,6 +391,39 @@ test('teacher builds, publishes and protects papers', async () => {
   assert.equal((await t('POST', '/api/papers/smart-transcribe', { audioBase64: 'AAAA' })).status, 501);
 });
 
+test('figure questions: picture and answer type saved; map needs a picture; a map answer is saved word for word', async () => {
+  const h = await loggedInHelper();
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const base = { title: 'Geography map test', subject: 'Social Science', language: 'en-IN', durationMin: 20 };
+  const bad = await h('POST', '/api/papers', { ...base, questions: [{ text: 'Mark Chennai on the map.', marks: 2, answerKind: 'map' }] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /add the map picture/);
+  assert.equal((await h('POST', '/api/papers', { ...base, questions: [{ text: 'Q', figure: 'data:text/html;base64,PGI+', answerKind: 'text' }] })).status, 400, 'only pictures');
+  const made = await h('POST', '/api/papers', {
+    ...base,
+    questions: [
+      { text: 'Mark Chennai and Delhi on the map of India.', marks: 2, answerKind: 'map', figure: png },
+      { text: 'Draw a circuit with a battery and a bulb.', marks: 3, answerKind: 'draw' },
+      { text: 'Name the river shown.', marks: 1, figure: png },
+    ],
+  });
+  assert.equal(made.status, 201);
+  const qs = made.data.paper.questions;
+  assert.deepEqual(qs.map((q) => q.answerKind), ['map', 'draw', 'text']);
+  assert.equal(qs[0].figure, png);
+  assert.equal(qs[1].figure, null);
+  await h('POST', `/api/papers/${made.data.paper.id}/publish`, {});
+  const { id, token } = await newSession(h, { examId: made.data.paper.id });
+  await h('POST', `/api/helper/sessions/${id}/start`, {});
+  const s = student(token);
+  const state = await s('GET', '/api/student/state');
+  assert.equal(state.data.questions[0].answerKind, 'map');
+  assert.equal(state.data.questions[0].figure, png, 'the student gets the picture');
+  const answer = '📍 Chennai — D7 right ⟨47.9, 81.3⟩\n📍 Delhi — C2 ⟨31.3, 18.8⟩';
+  assert.equal((await s('PUT', `/api/student/answers/${qs[0].id}`, { text: answer, action: 'figure' })).status, 200);
+  assert.equal((await s('GET', '/api/student/state')).data.answers[qs[0].id], answer);
+});
+
 test('proctoring: leaving full screen is logged and shown on the dashboard until the student returns', async () => {
   const h = await loggedInHelper();
   const { id, token } = await newSession(h);

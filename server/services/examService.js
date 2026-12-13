@@ -26,7 +26,7 @@ export function createExamService(db, integrity) {
     markRemoved: db.prepare('UPDATE exam_sessions SET removed_at = ?, removed_by = ? WHERE id = ?'),
     codeExists: db.prepare('SELECT 1 FROM exam_sessions WHERE join_code = ?'),
     exam: db.prepare('SELECT * FROM examinations WHERE id = ?'),
-    questions: db.prepare('SELECT id, position, text, marks, type, options FROM examination_questions WHERE exam_id = ? ORDER BY position'),
+    questions: db.prepare('SELECT id, position, text, marks, type, options, figure, answer_kind FROM examination_questions WHERE exam_id = ? ORDER BY position'),
     student: db.prepare('SELECT * FROM students WHERE id = ?'),
     findStudent: db.prepare(`SELECT id FROM students WHERE school_id = ? AND identifier = ? COLLATE NOCASE ORDER BY (NOT EXISTS (SELECT 1 FROM face_profiles f WHERE f.person_type = 'student' AND f.person_id = students.id)), id LIMIT 1`),
     addStudent: db.prepare('INSERT INTO students (school_id, identifier, created_at) VALUES (?, ?, ?)'),

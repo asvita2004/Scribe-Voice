@@ -4,6 +4,10 @@ import { LANGUAGE_CODES } from '../../public/js/languages.js';
 import { badRequest, conflict, notFound, text, integer, oneOf, HttpError } from '../util.js';
 import { questionFromRow } from './questionFormat.js';
 
+export const ANSWER_KINDS = ['text', 'map', 'draw'];
+const FIGURE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+const MAX_FIGURE = 2_000_000; // characters of base64 (≈1.5 MB picture)
+
 export function createPaperService(db) {
   const q = {
     list: db.prepare(
@@ -12,7 +16,7 @@ export function createPaperService(db) {
        FROM examinations e WHERE e.school_id = ? ORDER BY e.updated_at DESC`,
     ),
     get: db.prepare('SELECT * FROM examinations WHERE id = ?'),
-    questions: db.prepare('SELECT id, position, text, marks, type, options FROM examination_questions WHERE exam_id = ? ORDER BY position'),
+    questions: db.prepare('SELECT id, position, text, marks, type, options, figure, answer_kind FROM examination_questions WHERE exam_id = ? ORDER BY position'),
     insert: db.prepare(
       `INSERT INTO examinations (school_id, title, subject, language, duration_min, instructions, status, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
@@ -22,7 +26,7 @@ export function createPaperService(db) {
     ),
     setStatus: db.prepare('UPDATE examinations SET status = ?, updated_at = ? WHERE id = ?'),
     deleteQuestions: db.prepare('DELETE FROM examination_questions WHERE exam_id = ?'),
-    addQuestion: db.prepare('INSERT INTO examination_questions (exam_id, position, text, marks, type, options) VALUES (?, ?, ?, ?, ?, ?)'),
+    addQuestion: db.prepare('INSERT INTO examination_questions (exam_id, position, text, marks, type, options, figure, answer_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     sessionCount: db.prepare('SELECT COUNT(*) AS n FROM exam_sessions WHERE exam_id = ?'),
     delete: db.prepare('DELETE FROM examinations WHERE id = ?'),
     addLocked: db.prepare(
@@ -48,7 +52,21 @@ export function createPaperService(db) {
       text: text(qq?.text, { name: `Question ${i + 1}`, max: 3000, multiline: true }),
       marks: qq?.marks === '' || qq?.marks == null ? null : integer(qq.marks, { name: `Marks for question ${i + 1}`, min: 0, max: 1000 }),
       ...questionType(qq, i),
+      ...figureOf(qq, i),
     }));
+  }
+
+  // A picture with the question (map, diagram, photo), and how it is answered.
+  function figureOf(qq, i) {
+    let figure = null;
+    if (qq?.figure) {
+      if (typeof qq.figure !== 'string' || !FIGURE_RE.test(qq.figure)) throw badRequest(`The picture for question ${i + 1} is not a PNG, JPEG or WebP image.`);
+      if (qq.figure.length > MAX_FIGURE) throw badRequest(`The picture for question ${i + 1} is too large (at most about 1.5 MB).`);
+      figure = qq.figure;
+    }
+    const answerKind = qq?.answerKind == null || qq.answerKind === '' ? 'text' : oneOf(qq.answerKind, ANSWER_KINDS, `Answer type of question ${i + 1}`);
+    if (answerKind === 'map' && !figure) throw badRequest(`Question ${i + 1} is a map question: add the map picture.`);
+    return { figure, answerKind };
   }
 
   function questionType(qq, i) {
@@ -83,7 +101,9 @@ export function createPaperService(db) {
 
   function writeQuestions(examId, questions) {
     q.deleteQuestions.run(examId);
-    questions.forEach((qq, i) => q.addQuestion.run(examId, i + 1, qq.text, qq.marks, qq.type || 'long', qq.options ? JSON.stringify(qq.options) : null));
+    questions.forEach((qq, i) =>
+      q.addQuestion.run(examId, i + 1, qq.text, qq.marks, qq.type || 'long', qq.options ? JSON.stringify(qq.options) : null, qq.figure || null, qq.answerKind || 'text'),
+    );
   }
 
   return {

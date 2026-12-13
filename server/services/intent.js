@@ -203,6 +203,23 @@ export function createIntentService({ apiKey, model = 'sarvam-105b', fetchImpl =
       return result;
     },
 
+    /**
+     * Maths mode safety net: write the student's spoken maths with symbols. The model may ONLY swap spoken
+     * operator words for symbols; mathsGuard() (checked by the caller) rejects anything that changes a number,
+     * a letter or adds a word.
+     */
+    async mathsFormat(text) {
+      const spokenText = String(text || '').slice(0, 300).trim();
+      if (!spokenText) return '';
+      const out = await ask(
+        'A student with a disability is dictating a maths answer in an exam. Rewrite what they said using maths symbols (+ − × ÷ = / ² ³ √ π ( ) < > ≤ ≥ ≠ %). Only replace spoken operator words with symbols and write number words as digits. Never add, remove, correct or calculate anything: every number, letter and other word must stay exactly as said, in the same order. Reply with one line of compact JSON only, e.g. {"maths":"5 × 3 = 15"}',
+        spokenText,
+        { type: 'object', properties: { maths: { type: 'string' } }, required: ['maths'], additionalProperties: false },
+        ['maths'],
+      );
+      return typeof out?.maths === 'string' ? out.maths : '';
+    },
+
     /** Start-page tour: "Hey, next please" → next / back / skip / repeat / mute. */
     async understandTour(text) {
       const command = String(text || '').slice(0, 200).trim();

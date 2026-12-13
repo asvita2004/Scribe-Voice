@@ -53,6 +53,37 @@ async function loadList() {
 
 // ---------- Editor ----------
 const TYPE_LABELS = { mcq: 'Multiple choice (MCQ)', short: 'Short answer', long: 'Long answer' };
+const KIND_LABELS = { text: 'Answered in words', map: '🗺 Mark places on the picture (map)', draw: '✏ Draw or label by voice (diagram)' };
+
+/** A picture for a question, made small enough to store: at most 1600 px on the longest side. */
+export async function pictureToDataUrl(file) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choose a PNG, JPEG or WebP picture.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    if (scale === 1 && file.size < 900_000) {
+      return await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(new Error('The picture could not be read.'));
+        r.readAsDataURL(file);
+      });
+    }
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 function questionRow(q = {}) {
   const type = q.type || 'short';
@@ -62,6 +93,39 @@ function questionRow(q = {}) {
   typeSel.value = type;
   const marks = el('input', { type: 'number', min: 0, max: 1000, class: 'marks', 'aria-label': 'Marks', placeholder: 'Marks', inputmode: 'numeric' });
   marks.value = q.marks ?? '';
+  const kindSel = el('select', { class: 'q-kind', 'aria-label': 'How is it answered?' }, ...Object.entries(KIND_LABELS).map(([v, label]) => el('option', { value: v }, label)));
+  kindSel.value = q.answerKind || 'text';
+  // Picture (map, diagram, photo) shown with the question; a grid is laid over it for map / drawing answers.
+  li._figure = q.figure || null;
+  const thumb = el('img', { class: 'figure-thumb', alt: 'Picture for this question', hidden: true });
+  const picInput = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, class: 'q-pic-file', 'aria-label': 'Picture file' });
+  const picBtn = el('button', { type: 'button', class: 'btn btn-secondary btn-sm q-pic-btn' }, '🖼 Add picture');
+  const picDel = el('button', { type: 'button', class: 'btn btn-ghost btn-sm q-pic-del', hidden: true }, 'Remove picture');
+  const showPic = () => {
+    thumb.hidden = !li._figure;
+    if (li._figure) thumb.src = li._figure;
+    else thumb.removeAttribute('src');
+    picDel.hidden = !li._figure;
+    picBtn.textContent = li._figure ? '🖼 Change picture' : '🖼 Add picture';
+  };
+  picBtn.addEventListener('click', () => picInput.click());
+  picInput.addEventListener('change', async () => {
+    const file = picInput.files[0];
+    picInput.value = '';
+    if (!file) return;
+    try {
+      li._figure = await pictureToDataUrl(file);
+      showPic();
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+  });
+  picDel.addEventListener('click', () => {
+    li._figure = null;
+    showPic();
+  });
+  showPic();
+  const figureBox = el('div', { class: 'figure-tools' }, kindSel, picBtn, picDel, picInput, thumb);
   const ta = el('textarea', { rows: 2, maxlength: 3000, 'aria-label': 'Question text', dir: 'auto', placeholder: 'Question' });
   ta.value = q.text || '';
   ta.lang = $('#language').value;
@@ -102,7 +166,7 @@ function questionRow(q = {}) {
   const up = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => move(li, -1) }, '↑ Up');
   const down = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => move(li, 1) }, '↓ Down');
   const del = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { li.remove(); renumber(); } }, 'Remove');
-  li.append(num, el('div', { class: 'stack' }, el('div', { class: 'q-head' }, typeSel, marks), ta, optBox, el('div', { class: 'tools' }, mic, up, down, del)));
+  li.append(num, el('div', { class: 'stack' }, el('div', { class: 'q-head' }, typeSel, marks), ta, optBox, figureBox, el('div', { class: 'tools' }, mic, up, down, del)));
   return li;
 }
 
@@ -145,6 +209,8 @@ function readForm() {
         marks: li.querySelector('.marks').value === '' ? null : Number(li.querySelector('.marks').value),
         type,
         options: type === 'mcq' ? [...li.querySelectorAll('.opt-text')].map((x) => x.value.trim()) : null,
+        figure: li._figure || null,
+        answerKind: li.querySelector('.q-kind').value,
       };
     }),
   };
@@ -204,6 +270,8 @@ async function save({ publish = false } = {}) {
   if (!body.questions.length || body.questions.some((q) => !q.text.trim())) return showError(err, 'Every question needs text. Remove empty questions.');
   const badMcq = body.questions.findIndex((q) => q.type === 'mcq' && (q.options.length < 2 || q.options.some((o) => !o)));
   if (badMcq >= 0) return showError(err, `Question ${badMcq + 1} is multiple choice: fill in every option (at least 2).`);
+  const mapNoPicture = body.questions.findIndex((q) => q.answerKind === 'map' && !q.figure);
+  if (mapNoPicture >= 0) return showError(err, `Question ${mapNoPicture + 1} is answered on a map: add the map picture (🖼 Add picture).`);
   try {
     let { paper } = current?.id ? await api('PUT', `/api/papers/${current.id}`, body) : await api('POST', '/api/papers', body);
     if (publish) ({ paper } = await api('POST', `/api/papers/${paper.id}/publish`, {}));
