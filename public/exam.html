@@ -22,6 +22,13 @@
   <div id="banner" class="alert exam-banner" role="status" hidden></div>
 
   <main class="exam-main" id="main">
+    <!-- Every question as a button: tap to jump, or say "Hey, go to question 43". -->
+    <aside class="q-palette card" id="q-palette" aria-labelledby="q-palette-title">
+      <h2 class="q-palette-title" id="q-palette-title">All questions</h2>
+      <div class="q-grid" id="q-grid"></div>
+      <p class="q-palette-hint small muted">Tap a number, or say <b>"Hey, go to question 5"</b>.</p>
+      <p class="q-legend small"><span class="q-key q-key-answered" aria-hidden="true"></span>Answered <span class="q-key" aria-hidden="true"></span>Not yet <span id="q-done" class="q-done"></span></p>
+    </aside>
     <!-- Hearing profile: everything the app says, as large captions. -->
     <p class="caption-bar" id="caption-bar" aria-live="polite" hidden></p>
     <section class="card question-card" aria-labelledby="q-label">
@@ -29,6 +36,7 @@
       <p class="q-text" id="q-text"></p>
       <ol class="q-options" id="q-options" hidden></ol>
       <div id="q-figure" class="figure-box" hidden></div>
+      <div id="q-sheet" class="figure-box" hidden></div>
       <p id="figure-help" class="figure-help muted" hidden></p>
       <div class="row">
         <button type="button" class="btn btn-secondary" data-action="readQuestion">🔊 Read question</button>

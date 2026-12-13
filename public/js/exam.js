@@ -12,9 +12,12 @@ import { ExamTimer, formatClock } from './timer.js';
 import { languageInfo, languageLabel, optionLabel } from './languages.js';
 import { createProctor } from './proctor.js';
 import { mathify, speakMaths, isMathsSubject, needsHelp } from './maths.js';
+import { speakQuestion } from './readmaths.js';
 import { figureCommand, parseFigure, speakItem } from './grid.js';
 import { renderFigure } from './figureview.js';
 import { BASE_MAPS, baseMapOf, setBaseMap, withoutBaseMap, mapCommand, mapGuide, mapMessage } from './basemaps.js';
+import { SHEETS, sheetOf, openSheet, withoutSheet, parseSheet, describe as describeSheetItem, sheetCommand, sheetVoiceCommand, sheetGuide, sheetMessage } from './sheets.js';
+import { renderSheet } from './sheetdraw.js';
 
 const token = new URLSearchParams(location.search).get('t');
 const POLL_MS = 4000;
@@ -351,11 +354,16 @@ function stopSpeaking() {
 async function readQuestion() {
   const q = question();
   await say(`${msg('questionHeader', { n: q.number, total: S.questions.length })}${q.marks != null ? ' ' + msg('marks', { marks: q.marks }) : ''}`);
-  await say(q.text, { lang: S.examLang, highlight: S.features.wordHighlight });
+  // Maths and science notation is read as words ("x²-2x" → "x squared minus 2 x"); word highlighting follows
+  // the printed text, so it is used only when nothing had to be changed.
+  const spoken = speakQuestion(q.text);
+  await say(spoken, { lang: S.examLang, highlight: S.features.wordHighlight && spoken === q.text });
   if (q.type === 'mcq' && q.options?.length) {
-    // Each option with its label, as printed: "(அ) y = x".
+    // Each option with its label, as printed: "(அ) y = x". In English "Option A", so "(a)" is not read as "uh".
     for (const [i, o] of q.options.entries()) {
-      const r = await say(`(${optionLabel(S.examLang, i)}) ${o}`, { lang: S.examLang, remember: false });
+      const label = optionLabel(S.examLang, i);
+      const head = /^[a-z]$/i.test(label) ? `Option ${label.toUpperCase()}.` : `(${label})`;
+      const r = await say(`${head} ${speakQuestion(o)}`, { lang: S.examLang, remember: false });
       if (r && !r.ok && r.reason === 'cancelled') break;
     }
   }
@@ -390,9 +398,48 @@ function renderQuestion() {
   S.figureLast = null;
   refreshFigure();
   $('#maths-chip').hidden = !mathsOn();
+  updatePalette();
   $$('[data-action=prevQuestion]').forEach((b) => (b.disabled = S.index === 0));
   $$('[data-action=nextQuestion]').forEach((b) => (b.disabled = S.index === S.questions.length - 1));
   if (S.features.autoScroll) window.scrollTo({ top: 0 });
+}
+
+/** Has the student written, marked or drawn anything for this question? */
+const isAnswered = (q) => Boolean(S.buffers.get(q.id)?.text.trim());
+
+/**
+ * All questions as buttons (beside the question on wide screens, a strip above it on phones):
+ * the current one highlighted, answered ones ticked. Tap to jump, or say "Hey, go to question 43".
+ */
+function updatePalette() {
+  const grid = $('#q-grid');
+  if (!grid) return;
+  if (grid.children.length !== S.questions.length) {
+    grid.replaceChildren(...S.questions.map((q, i) => {
+      const b = el('button', { type: 'button', class: 'q-btn', 'data-index': String(i) }, String(q.number ?? i + 1));
+      b.addEventListener('click', () => {
+        if (S.status !== 'active' || i === S.index) return;
+        unlockAudio();
+        stopSpeaking();
+        goTo(i, { read: true });
+      });
+      return b;
+    }));
+  }
+  let done = 0;
+  S.questions.forEach((q, i) => {
+    const b = grid.children[i];
+    const answered = isAnswered(q);
+    if (answered) done += 1;
+    b.classList.toggle('answered', answered);
+    if (i === S.index) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+    b.setAttribute('aria-label', `Question ${q.number ?? i + 1}${answered ? ', answered' : ', not answered yet'}${i === S.index ? ', current' : ''}`);
+  });
+  $('#q-done').textContent = `${done} of ${S.questions.length} answered`;
+  // keep the current question's button in view in the phone strip
+  const cur = grid.children[S.index];
+  if (cur && grid.scrollWidth > grid.clientWidth) grid.scrollLeft = Math.max(0, cur.offsetLeft - grid.clientWidth / 2);
 }
 
 /** The question's picture with the grid and the student's marks (redrawn after every change). */
@@ -404,10 +451,17 @@ function refreshFigure() {
   const show = Boolean(picture) || q.answerKind === 'draw';
   box.hidden = !show;
   if (show) renderFigure(box, { figure: picture, answer: figureMode(q) ? buffer().text : '', grid: Boolean(figureMode(q)), title: base ? BASE_MAPS[base].name : `Picture for question ${q.number}` });
+  // graph / geometry sheet the student opened ("Hey, graph sheet", "Hey, geometry sheet")
+  const sheetBox = $('#q-sheet');
+  const kind = sheetOf(buffer().text);
+  sheetBox.hidden = !kind;
+  if (kind) renderSheet(sheetBox, buffer().text, { title: SHEETS[kind].name });
   updateFigureHelp();
 }
 
 const MAP_WORDS = /\bmaps?\b|வரைபட|नक्श|मानचित्र|নকশ|মানচিত্র|పటం|మ్యాప్|नकाश/iu;
+const GRAPH_WORDS = /\bgraph|\bplot\b|வரைபடம் வரை|ग्राफ़|ग्राफ|আলেখ|লেখচিত্র|గ్రాఫ్|आलेख/iu;
+const GEOMETRY_WORDS = /\bconstruct|\btangents?\b|\bdraw (?:a |an |the )?(?:triangle|circle|quadrilateral|perpendicular|bisector|angle|line segment|pair of tangents)|வரைக|रचना|অঙ্কন|నిర్మించ|रचना करा/iu;
 
 /** The line under the picture: how to mark or draw by voice (for a built-in map, in the student's language). */
 function updateFigureHelp() {
@@ -415,13 +469,21 @@ function updateFigureHelp() {
   const mode = figureMode(q);
   const help = $('#figure-help');
   let text = '';
-  if (baseMap(q)) text = mapGuide(S.lang, baseMap(q)).slice(1).join(' ');
+  const kind = sheetOf(buffer().text);
+  if (kind) text = sheetGuide(S.lang, kind).slice(1).join(' ');
+  else if (baseMap(q)) text = mapGuide(S.lang, baseMap(q)).slice(1).join(' ');
   else if (mode === 'map') text = 'Mark places by voice: "Hey, mark Chennai at right side of D7", or "Hey, point at D7" then "Hey, name it Chennai". Then "Hey, little right / left / up / down", "Hey, move Chennai to E7", "Hey, remove Chennai", "Hey, read my marks".';
   else if (mode === 'draw') text = 'Draw by voice: "Hey, add battery at B2", "Hey, connect battery to bulb", "Hey, draw line from B2 to D2", "Hey, draw circle at C3 big", "Hey, label C3 nucleus", "Hey, little right", "Hey, read my drawing".';
-  else if (!q.figure && MAP_WORDS.test(q.text || '')) text = 'Need a map? Say "Hey, India map" or "Hey, world map". Say "Hey, map help" to hear how it works.';
+  else {
+    const hints = [];
+    if (GRAPH_WORDS.test(q.text || '')) hints.push('Need graph paper? Say "Hey, graph sheet".');
+    if (GEOMETRY_WORDS.test(q.text || '')) hints.push('Need a ruler, compass and protractor? Say "Hey, geometry sheet".');
+    if (!q.figure && MAP_WORDS.test(q.text || '') && !hints.length) hints.push('Need a map? Say "Hey, India map" or "Hey, world map". Say "Hey, map help" to hear how it works.');
+    text = hints.join(' ');
+  }
   help.hidden = !text;
   help.textContent = text;
-  help.lang = baseMap(q) ? S.lang : 'en';
+  help.lang = kind || baseMap(q) ? S.lang : 'en';
   $('#maths-chip').hidden = !mathsOn(); // a map opened on a Maths paper: no maths symbols while marking
 }
 
@@ -514,6 +576,7 @@ function queueSave(qid, text, action) {
   saveQueue.set(qid, { text, action });
   setSaveState(t('saving'));
   flushSave(qid);
+  updatePalette(); // answered / not answered
 }
 
 async function flushSave(qid) {
@@ -596,7 +659,10 @@ function appendAnswer(text) {
   if (!resultIsAnswerLanguage()) return;
   const spokenWords = text;
   if (mathsOn()) text = mathify(text).text;
-  const r = edit.appendDictation(buffer().text, text);
+  // After a mark, a map or a sheet line, written words start on a new line (never glued to a drawing line).
+  let current = buffer().text;
+  if (/(?:[⟩⟧]|^🗺 (?:World|India) map|^(?:📈|📐) (?:Graph|Geometry) sheet)\s*$/u.test(current.split('\n').pop())) current += '\n';
+  const r = edit.appendDictation(current, text);
   commit(r.text, 'dictation', { chunkStart: r.chunkStart });
   if (mathsOn() && S.natural && needsHelp(text)) mathsSecondLook(question().id, spokenWords, text);
 }
@@ -863,9 +929,15 @@ const ACTIONS = {
     return say(msg('undone'));
   },
   async readAnswer() {
-    const text = withoutBaseMap(buffer().text).trim();
-    if (!text) return say(msg('answerEmpty', { n: question().number }));
+    const sheet = parseSheet(buffer().text);
+    const text = withoutBaseMap(sheet ? sheet.other : buffer().text).trim();
+    if (!text && !sheet?.items.length) return say(msg('answerEmpty', { n: question().number }));
     await say(msg('answerIntro', { n: question().number }));
+    if (sheet) {
+      if (text) await say(mathsOn() ? speakMaths(text) : text, { lang: S.lang });
+      const list = sheet.items.map((it) => describeSheetItem(it, sheet.kind).replace(/−/g, 'minus ').replace(/°/g, ' degrees'));
+      return say(list.length ? `${SHEETS[sheet.kind].name}: ${list.length} drawn. ${list.join('. ')}.` : `${SHEETS[sheet.kind].name}: nothing drawn yet.`, { lang: 'en-IN' });
+    }
     if (figureMode()) {
       const { items, other } = parseFigure(text);
       if (other.trim()) await say(other, { lang: S.lang });
@@ -1005,7 +1077,7 @@ async function mapVoice(phrase) {
       return true;
     }
     S.figureLast = null;
-    commit(setBaseMap(buffer().text, c.map), 'figure');
+    commit(setBaseMap(withoutSheet(buffer().text), c.map), 'figure');
     await tell(mapGuide(lang, c.map).join(' '));
     return true;
   }
@@ -1027,7 +1099,45 @@ async function mapVoice(phrase) {
   return true;
 }
 
+/** "Hey, graph sheet", "Hey, geometry sheet", "Hey, plot 2 comma 5", "Hey, draw line BC 8 cm" … (sheets.js) */
+async function sheetVoice(phrase) {
+  if (S.awaitingConfirm) return false;
+  const lang = guideLang();
+  const tell = (text) => say(text, { lang });
+  const c = sheetVoiceCommand(phrase || '');
+  const open = sheetOf(buffer().text);
+  if (c?.action === 'open') {
+    // one drawing area at a time: a built-in map and its marks make way (Hey, undo brings them back)
+    let text = buffer().text;
+    if (baseMap()) text = parseFigure(withoutBaseMap(text)).other;
+    commit(openSheet(text, c.sheet), 'figure');
+    await tell(sheetGuide(lang, c.sheet).join(' '));
+    return true;
+  }
+  if (c?.action === 'help') {
+    if (open) await tell(sheetGuide(lang, open).join(' '));
+    else await tell(sheetMessage(lang, 'none'));
+    return true;
+  }
+  if (c?.action === 'close') {
+    if (!open) await tell(sheetMessage(lang, 'none'));
+    else {
+      commit(withoutSheet(buffer().text), 'figure');
+      await tell(sheetMessage(lang, 'closed'));
+    }
+    return true;
+  }
+  if (!open) return false;
+  const r = sheetCommand(buffer().text, phrase || '');
+  if (!r) return false;
+  if (r.text !== buffer().text) commit(r.text, 'figure');
+  $('#assistant-says').textContent = r.say;
+  await say(r.say, { lang: 'en-IN', remember: false });
+  return true;
+}
+
 async function runCommand(phrase) {
+  if (await sheetVoice(phrase)) return;
   if (await mapVoice(phrase)) return;
   if (await figureVoice(phrase)) return;
   let cmd = S.parser.parse(phrase || '');

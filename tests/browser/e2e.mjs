@@ -889,10 +889,12 @@ try {
     const paper = (await (await fetch('/api/papers', { method: 'POST', headers: H, body: JSON.stringify({
       title: 'Maths and maps', subject: 'Mathematics', language: 'en-IN', durationMin: 30,
       questions: [
-        { text: 'Write the equation.', marks: 2 },
+        { text: 'Solve x²-2x-24 = 0 and write the equation.', marks: 2 },
         { text: 'Mark Chennai on the map.', marks: 2, answerKind: 'map', figure: map },
         { text: 'Draw a circuit with a battery and a bulb.', marks: 3, answerKind: 'draw' },
         { text: 'Mark Delhi on the outline map of India.', marks: 1 },
+        { text: 'Construct a triangle with sides 6 cm, 5 cm and 4 cm.', marks: 5 },
+        { text: 'Draw the graph of y = 2x + 1.', marks: 5 },
       ] }) })).json()).paper;
     await fetch('/api/papers/' + paper.id + '/publish', { method: 'POST', headers: H, body: '{}' });
     const s = (await (await fetch('/api/helper/sessions', { method: 'POST', headers: H, body: JSON.stringify({ studentIdentifier: 'Roll 606', profiles: ['motor'], language: 'en-IN', examId: paper.id, durationMin: 30 }) })).json()).session;
@@ -903,7 +905,9 @@ try {
   await go(fig.url);
   await waitFor('!document.querySelector("#begin-overlay").hidden', 'maths exam page');
   await evaluate(`document.querySelector('#begin-btn').click()`);
-  await waitFor('document.querySelector("#q-text")?.textContent === "Write the equation."', 'question 1');
+  await waitFor('document.querySelector("#q-text")?.textContent === "Solve x²-2x-24 = 0 and write the equation."', 'question 1');
+  await speak('hey read question');
+  await waitFor('/Solve x squared minus 2 x minus 24 equals 0 and write the equation/.test(window.__said.join(" "))', 'maths question read as words');
   assert.equal(await evaluate('document.querySelector("#maths-chip").hidden'), false, 'Maths paper: maths mode on by itself');
   await speak('hey start');
   await speak('two x square plus five into three equals twenty');
@@ -961,12 +965,58 @@ try {
   await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'map answer saved', 6000);
   step('built-in map: "Hey, India map" opens it with a spoken guide; "Hey, point at C3" + "Hey, name it Delhi"; "Hey, close map" / "Hey, undo"');
 
+  // Geometry: the student's compass and ruler, by voice.
+  await speak('hey next question');
+  await waitFor('document.querySelector("#q-text").textContent.startsWith("Construct a triangle")', 'construction question');
+  await waitFor('document.querySelector("#figure-help").textContent.includes("Hey, geometry sheet")', 'hint: say Hey, geometry sheet');
+  await speak('hey geometry sheet');
+  await waitFor('!document.querySelector("#q-sheet").hidden && document.querySelector("#q-sheet svg")', 'geometry sheet shown');
+  await waitFor('/The geometry sheet is open[^]*Hey, draw line BC 8 cm/.test(window.__said.join(" "))', 'geometry guide spoken');
+  for (const c of ['hey draw line AB 6 cm', 'hey arc centre A radius 5 cm', 'hey arc from B radius 4 cm', 'hey the arcs meet at C', 'hey join AC and BC']) await speak(c);
+  await waitFor('[...document.querySelectorAll("#q-sheet svg text")].some((t) => t.textContent === "C") && document.querySelectorAll("#q-sheet svg line").length > 20', 'triangle drawn');
+  await speak('hey measure AC');
+  await waitFor('window.__said.some((t) => /AC is 5 centimetres/.test(t))', 'AC measured');
+  await speak('hey start');
+  await speak('steps of construction');
+  await speak('hey stop');
+  await waitFor('/^steps of construction$/m.test(document.querySelector("#answer").value)', 'written working on its own line');
+  assert.match(await answer(), /^📐 Geometry sheet\n[^]*— line AB = 6 cm ⟦[^]*⟧\nsteps of construction$/u);
+  await shot('22e-geometry', { width: 1280, height: 900, mobile: false });
+  step('geometry: "Hey, geometry sheet"; "Hey, draw line AB 6 cm", arcs from A and B, "Hey, the arcs meet at C", "Hey, join AC and BC", "Hey, measure AC"');
+
+  // Graph: the student plots their table of values.
+  await speak('hey next question');
+  await waitFor('document.querySelector("#q-text").textContent.startsWith("Draw the graph")', 'graph question');
+  await waitFor('document.querySelector("#figure-help").textContent.includes("Hey, graph sheet")', 'hint: say Hey, graph sheet');
+  await speak('hey graph sheet');
+  await speak('hey plot 0 comma 1, 1 comma 3, 2 comma 5');
+  await speak('hey join with straight lines');
+  await waitFor('document.querySelectorAll("#q-sheet svg circle").length === 3 && document.querySelector("#q-sheet svg path")', 'points plotted and joined');
+  await waitFor('document.querySelector("#save-state").textContent === "Saved"', 'graph saved', 6000);
+  await shot('22f-graph', { width: 1280, height: 900, mobile: false });
+  step('graph: "Hey, graph sheet"; "Hey, plot 0 comma 1, 1 comma 3, 2 comma 5"; "Hey, join with straight lines"');
+
+  // All questions as buttons; jump by voice or by tapping.
+  assert.equal(await evaluate('document.querySelectorAll("#q-grid .q-btn").length'), 6, 'a button for every question');
+  assert.equal(await evaluate('document.querySelector("#q-grid .q-btn[aria-current=true]").textContent'), '6', 'current question highlighted');
+  assert.equal(await evaluate('[...document.querySelectorAll("#q-grid .q-btn")].map((b) => b.classList.contains("answered") ? "✓" : "·").join("")'), '✓✓✓✓✓✓', 'answered questions ticked');
+  assert.match(await evaluate('document.querySelector("#q-done").textContent'), /6 of 6 answered/);
+  await speak('hey go to question two');
+  await waitFor('document.querySelector("#q-text").textContent === "Mark Chennai on the map." && document.querySelector("#q-grid .q-btn[aria-current=true]").textContent === "2"', '"Hey, go to question two" jumps to question 2');
+  await evaluate('document.querySelectorAll("#q-grid .q-btn")[4].click()');
+  await waitFor('document.querySelector("#q-text").textContent.startsWith("Construct a triangle")', 'tapping 5 jumps to question 5');
+  await shot('22h-all-questions', { width: 1280, height: 900, mobile: false });
+  await shot('22i-all-questions-phone');
+  step('all questions as buttons (answered ticked, current highlighted); "Hey, go to question two" and tapping a number jump there');
+
   // The answer sheet shows the map with the student's pin, and the drawing.
   await evaluate(`fetch('/api/helper/sessions/${fig.id}/end', { method: 'POST', headers: { 'X-PE': '1', 'Content-Type': 'application/json' }, body: '{}' })`);
   await go(`/sheet.html?session=${fig.id}`);
-  await waitFor('document.querySelectorAll("#sheet .figure-wrap").length === 3 && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Chennai") && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Delhi") && [...document.querySelectorAll("#sheet img")].some((i) => i.getAttribute("src") === "/maps/india.svg")', 'answer sheet shows the maps with the pins and the drawing');
+  await waitFor('document.querySelectorAll("#sheet .figure-wrap").length === 5 && document.querySelectorAll("#sheet .sheet-svg").length === 2 && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Chennai") && [...document.querySelectorAll("#sheet svg text")].some((t) => t.textContent === "Delhi") && [...document.querySelectorAll("#sheet img")].some((i) => i.getAttribute("src") === "/maps/india.svg")', 'answer sheet shows the maps with the pins and the drawing');
   assert.ok((await evaluate('document.querySelector("#sheet").textContent')).includes('2x² + 5 × 3 = 20'));
   await shot('22c-sheet-figures', { width: 1280, height: 900, mobile: false });
+  await evaluate('document.querySelector("#sheet .sheet-svg").scrollIntoView()');
+  await shot('22g-sheet-geometry', { width: 1280, height: 900, mobile: false });
   step('answer sheet: maps and drawings shown with the student\'s marks; maths written with symbols');
 
   // ---------- teacher ----------

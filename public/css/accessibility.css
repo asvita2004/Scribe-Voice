@@ -222,3 +222,36 @@ body.flash-alert { animation: flash 0.5s 4; }
 #face-gate.problem .gate-status { color: var(--danger, #b42318); }
 .gate-helper { display: grid; gap: 0.5rem; justify-items: center; margin-top: 0.5rem; }
 .gate-helper input { width: 10rem; text-align: center; }
+
+/* ---------------------------------------------------------------- all questions (exam) */
+.q-palette { padding: 0.75rem 0.9rem; }
+.q-palette-title { font-size: 0.95rem; margin: 0 0 0.5rem; color: var(--muted); }
+.q-grid { display: flex; gap: 0.4rem; overflow-x: auto; padding: 0.15rem 0.1rem 0.35rem; scroll-snap-type: x proximity; }
+.q-btn {
+  flex: 0 0 auto; min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.35rem; scroll-snap-align: start;
+  border: 2px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink);
+  font: inherit; font-weight: 700; font-size: 1rem; cursor: pointer; position: relative;
+}
+.q-btn:hover { border-color: var(--primary); }
+.q-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.q-btn.answered { background: #e3f4ec; border-color: #2e8b57; color: #145c36; }
+.q-btn.answered::after { content: '✓'; position: absolute; top: -0.1rem; right: 0.15rem; font-size: 0.65rem; }
+.q-btn[aria-current='true'] { background: var(--primary); border-color: var(--primary); color: #fff; box-shadow: 0 0 0 3px rgba(11, 110, 105, 0.25); }
+.q-palette-hint { margin: 0.5rem 0 0.25rem; }
+.q-legend { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin: 0; color: var(--muted); }
+.q-key { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 4px; border: 2px solid var(--line); background: #fff; margin-left: 0.4rem; }
+.q-key-answered { background: #e3f4ec; border-color: #2e8b57; margin-left: 0; }
+.q-done { margin-left: auto; font-weight: 700; color: var(--ink); }
+.f-simple .q-palette { display: none; }
+
+/* Wide screens: a column beside the question, always in view. */
+@media (min-width: 1180px) {
+  .exam-body .exam-main { margin-left: max(260px, calc((100vw - 900px) / 2)); width: min(900px, 100vw - 290px); }
+  .q-palette {
+    position: fixed; top: 5rem; left: max(1rem, calc((100vw - 900px) / 2 - 250px)); width: 230px;
+    max-height: calc(100vh - 6.5rem); overflow-y: auto; z-index: 5;
+  }
+  .q-grid { display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; }
+  .q-btn { min-width: 0; }
+  .f-simple.exam-body .exam-main, .f-simple .exam-main { margin-left: auto; width: min(900px, 100% - 1.5rem); }
+}

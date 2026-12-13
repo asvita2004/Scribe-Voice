@@ -31,7 +31,13 @@ export default {
   },
   // Order matters: the first matching pattern wins.
   commands: [
-    { action: 'readQuestion', patterns: ['(?:read|repeat|go to|open)(?: the)? question (?:number )?(\\S+)', 'question (?:number )?(\\S+)'], args: ['number'] },
+    // "go to question 43", "jump to question forty three", "question 43", "go to 43", "43rd question"
+    { action: 'readQuestion', patterns: [
+      '(?:read|repeat|go to|goto|go 2|open|jump to|move to|skip to|take me to|show me|show|switch to)(?: the)? question (?:number |no |num )?(.+)',
+      'question (?:number |no |num )?(.+)',
+      '(?:go|jump|move|skip) to (?:number )?(.+)',
+      '(?:go to |open )?(?:the )?(.+?) question',
+    ], args: ['number'] },
     { action: 'readQuestion', patterns: ['(?:read|repeat)(?: the)?(?: current| this)? question'] },
     { action: 'nextQuestion', patterns: ['next(?: question)?', 'go to(?: the)? next question'] },
     { action: 'prevQuestion', patterns: ['previous(?: question)?', 'go back', 'back', 'go to(?: the)? previous question'] },
@@ -47,7 +53,7 @@ export default {
     { action: 'readLastLine', patterns: ['read(?: the)? last (?:line|sentence)'] },
     { action: 'mathsOn', patterns: ['maths? mode(?: on)?', '(?:start|turn on|switch on) maths?(?: mode)?'] },
     { action: 'mathsOff', patterns: ['maths? mode off', '(?:stop|turn off|switch off) maths?(?: mode)?'] },
-    { action: 'fullscreen', patterns: ['(?:go |open |enter |back to )?full ?screen(?: mode)?', 'fullscreen'] },
+    { action: 'fullscreen', patterns: ['(?:go to |go |open |enter |back to )?full ?screen(?: mode)?', 'fullscreen'] },
     { action: 'timeLeft', patterns: ['(?:how much )?time(?: is)? (?:left|remaining)', 'how much time(?: do i have)?', 'time'] },
     { action: 'slower', patterns: ['(?:speak |talk |read )?slower', 'slow down'] },
     { action: 'faster', patterns: ['(?:speak |talk |read )?faster', 'speed up'] },

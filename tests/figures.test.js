@@ -191,3 +191,26 @@ test('"Read pages as images" sends even a readable PDF to OCR', async () => {
   assert.equal(forced.method, 'ocr');
   assert.match(forced.text, /भारत/);
 });
+
+test('maths: algebra identities as students say them ("a plus b whole square equal to a square plus b square")', () => {
+  const cases = [
+    ['a plus b whole square equal to a square plus b square', '(a + b)² = a² + b²'],
+    ['a plus b whole square equals a square plus b square plus 2 a b', '(a + b)² = a² + b² + 2ab'],
+    ['A plus B the whole square is equal to A square plus B square plus 2AB', '(A + B)² = A² + B² + 2AB'],
+    ['a+b whole square = a square + b square', '(a+b)² = a² + b²'],
+    ['open bracket a plus b close bracket square', '(a + b)²'],
+    ['bracket a plus b whole square', '(a + b)²'],
+    ['a minus b whole cube equals a cube minus 3 a square b plus 3 a b square minus b cube', '(a − b)³ = a³ − 3a²b + 3ab² − b³'],
+    ['x plus 1 whole square', '(x + 1)²'],
+    ['a squared plus b squared', 'a² + b²'],
+    ['a into b', 'a × b'],
+    ['a by b', 'a/b'],
+    ['so a plus b whole square equals 25', 'so (a + b)² = 25'],
+    ['two x square plus five into three equals twenty', '2x² + 5 × 3 = 20'],
+  ];
+  for (const [said, written] of cases) assert.equal(mathify(said).text, written, said);
+  // "a" stays a word in sentences
+  for (const s of ['draw a square', 'a cube has 6 faces', 'this is a square number', 'I have a pen and 2 apples', 'take a b c triangle']) {
+    assert.equal(mathify(s).text, s, s);
+  }
+});

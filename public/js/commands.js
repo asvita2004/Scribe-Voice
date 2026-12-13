@@ -46,7 +46,7 @@ const BOUNDARY = `[\\s.,!?;:।"“”()\\-]`;
 /** Converts "2", "२", "௨", "two", "இரண்டு", "दो", "2nd" … into a number, or null. */
 export function parseNumber(word, packs) {
   if (!word) return null;
-  let w = normalize(word).replace(/(?:ஆவது|வது|வது|st|nd|rd|th|वां|वाँ|वा)$/u, '');
+  let w = normalize(word).replace(/(?:ஆவது|வது|வது|वां|वाँ|वा)$/u, '').replace(/(?<=\p{Nd})(?:st|nd|rd|th)$/u, ''); // 43rd, not "third"
   if (/^\p{Nd}+$/u.test(w)) {
     let n = 0;
     for (const ch of w) {
@@ -58,7 +58,38 @@ export function parseNumber(word, packs) {
     return n;
   }
   for (const p of packs) if (p.numbers && Object.hasOwn(p.numbers, w)) return p.numbers[w];
-  return null;
+  return spokenNumber(w, packs);
+}
+
+const TENS = { twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const TENS_ORDINAL = { twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50, sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90 };
+
+/** "forty three", "forty-third", "one hundred and five", "4 3" (said digit by digit) → number, else null. */
+function spokenNumber(w, packs) {
+  const words = w.replace(/-/g, ' ').split(' ').filter((x) => x && x !== 'and');
+  if (words.length < 2 && !(words[0] in TENS) && !(words[0] in TENS_ORDINAL)) return null;
+  if (words.every((x) => /^\d$/.test(x))) return Number(words.join('')); // "4 3"
+  const unit = (x) => {
+    if (/^\d+$/.test(x)) return Number(x);
+    for (const p of packs) if (p.numbers && Object.hasOwn(p.numbers, x) && p.numbers[x] < 20) return p.numbers[x];
+    return null;
+  };
+  let total = 0;
+  let current = 0;
+  for (let i = 0; i < words.length; i++) {
+    const x = words[i];
+    if (x === 'hundred' && current > 0 && current < 10) current *= 100;
+    else if (x in TENS || x in TENS_ORDINAL) {
+      if (current % 100 >= 10) return null;
+      current += TENS[x] ?? TENS_ORDINAL[x];
+    } else {
+      const u = unit(x);
+      if (u == null || (current % 100 !== 0 && current % 10 !== 0) || (current % 100 >= 10 && u >= 10)) return null;
+      current += u;
+    }
+  }
+  total += current;
+  return total > 0 ? total : null;
 }
 
 export class CommandParser {

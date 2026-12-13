@@ -810,3 +810,6 @@ body.f-high-contrast { background: var(--bg); }
 .admin-log .when { color: var(--muted); font-size: 0.9em; }
 .admin-log .warn { color: #9a3412; }
 @media (max-width: 640px) { .admin-log li { grid-template-columns: 1fr; gap: 0.15rem; } }
+/* graph / geometry sheet (sheetdraw.js) */
+.sheet-wrap { max-width: min(820px, 100%); }
+.sheet-svg { display: block; width: 100%; height: auto; }

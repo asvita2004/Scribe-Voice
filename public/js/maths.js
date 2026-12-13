@@ -50,11 +50,21 @@ const PHRASES = [
   ['square root', '√', 'pre'],
   ['root of', '√', 'pre'],
   ['root', '√', 'pre'],
+  ['the whole squared', '²', 'whole'], // "a plus b whole square" → (a + b)²
+  ['the whole square', '²', 'whole'],
+  ['whole squared', '²', 'whole'],
+  ['whole square', '²', 'whole'],
+  ['the whole cubed', '³', 'whole'],
+  ['the whole cube', '³', 'whole'],
+  ['whole cubed', '³', 'whole'],
+  ['whole cube', '³', 'whole'],
   ['squared', '²', 'post'],
   ['square', '²', 'post'],
   ['cubed', '³', 'post'],
   ['cube', '³', 'post'],
   ['open bracket', '(', 'sym'],
+  ['bracket', '(', 'pre'],
+  ['brackets', '(', 'pre'],
   ['bracket open', '(', 'sym'],
   ['open brackets', '(', 'sym'],
   ['open parenthesis', '(', 'sym'],
@@ -109,8 +119,22 @@ function wordMatches(spoken, target) {
 
 const clean = (w) => w.toLowerCase().replace(/[.,!?;:"“”]+$/u, '').replace(/^["“]+/u, '');
 const isNumber = (t) => /^\d+(?:\.\d+)?$/.test(t);
-const isVariable = (t) => /^[a-zA-Z]$/.test(t) && !/^[aAiI]$/.test(t);
-const isOperand = (t) => t != null && (isNumber(t) || isVariable(t) || /^[)²³⁰¹⁴⁵⁶⁷⁸⁹%°π]$/u.test(t.slice(-1)) || /^\d+[a-z]$/i.test(t));
+// "a" is usually the English word; when it is clearly a maths letter it is marked with VAR (removed at the end).
+const VAR = '⁣';
+const isVariable = (t) => /^[a-zA-Z]⁣?$/.test(t) && !/^[aAiI]$/.test(t);
+const MATHS_AFTER_A = new Set(['plus', 'minus', 'times', 'into', 'equals', 'equal', 'by', 'multiplied', 'multiply', 'divided', 'whole', 'over', '+', '−', '-', '=', '×', '÷']);
+const POWER_WORDS = new Set(['square', 'squared', 'cube', 'cubed']);
+/** Is the word "a" at words[i] a maths letter? ("a square plus b square", "2 a b", "= a + b"; not "draw a square") */
+function aIsVariable(words, i, prev) {
+  if (clean(words[i]) !== 'a') return false;
+  const n1 = clean(words[i + 1] || '');
+  const n2 = clean(words[i + 2] || '');
+  if (prev != null && (isNumber(prev) || OPERATOR.test(prev) || isVariable(prev) || /[²³⁰¹⁴⁵⁶⁷⁸⁹)]$/u.test(prev))) return true;
+  if (MATHS_AFTER_A.has(n1) || isNumber(n1) || /^[b-hj-z]$/.test(n1)) return true;
+  if (POWER_WORDS.has(n1) && (MATHS_AFTER_A.has(n2) || n2 === 'is')) return true;
+  return false;
+}
+const isOperand = (t) => t != null && ((/[+−×÷=-]/u.test(t) && /[\da-zA-Z)]$/.test(t) && t.length > 2) ||isNumber(t) || isVariable(t) || /^[)²³⁰¹⁴⁵⁶⁷⁸⁹%°π]$/u.test(t.slice(-1)) || /^\d+[a-z]$/i.test(t));
 const startsOperand = (t) => t != null && (isNumber(t) || isVariable(t) || /^[(√∛π−]/u.test(t));
 
 /** Read number words ("twenty five", "two hundred and five", "three point five") into digits. */
@@ -170,6 +194,11 @@ export function mathify(input) {
       continue;
     }
     // powers: "to the power (of) 4", "raised to 4"
+    // the letter "a" in maths
+    if (w === 'a' && aIsVariable(words, i, out[out.length - 1])) {
+      out.push(words[i].replace(/[.,!?;:]+$/, '') + VAR);
+      continue;
+    }
     const pw = words.slice(i, i + 5).map(clean);
     const powerLen = pw[0] === 'to' && pw[1] === 'the' && pw[2] === 'power' ? (pw[3] === 'of' ? 4 : 3) : pw[0] === 'raised' && pw[1] === 'to' ? 2 : pw[0] === 'power' ? 1 : 0;
     if (powerLen && isOperand(out[out.length - 1]) && /^\d+$/.test(pw[powerLen] || '')) {
@@ -192,9 +221,15 @@ export function mathify(input) {
         matched.kind === 'sym' ||
         (matched.kind === 'pre' && (startsOperand(next) || matched.words.at(-1) === 'of')) ||
         (matched.kind === 'post' && isOperand(prev)) ||
+        (matched.kind === 'whole' && isOperand(prev)) ||
         (matched.kind === 'bin' && (isOperand(prev) || startsOperand(next) || prev === ')')) ||
         (matched.kind === 'cond' && isOperand(prev) && startsOperand(next));
       // "square" / "cube" also start "square root" / "cube root" – handled by the longer phrase above.
+      if (ok && matched.kind === 'whole') {
+        wrapWhole(out, matched.sym);
+        i += matched.words.length - 1;
+        continue;
+      }
       if (ok) {
         out.push(matched.sym);
         i += matched.words.length - 1;
@@ -213,9 +248,25 @@ export function mathify(input) {
   return { text, changed: text !== raw };
 }
 
+/** "a + b" then "whole square": bracket the expression just written and raise it, "(a + b)²". */
+function wrapWhole(out, sym) {
+  const isMathsToken = (t) => isOperand(t) || OPERATOR.test(t) || t === ')' || /^[\d(√∛π−+×÷]/u.test(t) || /[+−×÷²³)]/u.test(t);
+  let start = out.length - 1;
+  while (start > 0 && isMathsToken(out[start - 1]) && !/^[=<>≤≥≠]$/u.test(out[start - 1])) start--;
+  const part = out.slice(start);
+  const open = part.filter((t) => t.includes('(')).length - part.filter((t) => t.includes(')')).length;
+  if (out[start] === '(' && open > 0) out.push(')');
+  else if ((part.length > 1 || /[+−×÷-]/u.test(part[0])) && !(out[start] === '(' && out[out.length - 1] === ')' && open === 0)) {
+    out.splice(start, 0, '(');
+    out.push(')');
+  }
+  out[out.length - 1] += sym;
+}
+
 function readNext(words, i) {
   if (i >= words.length) return null;
   const w = clean(words[i]);
+  if (w === 'a' && aIsVariable(words, i, null)) return 'x';
   if (w in NUM_WORDS) return '0';
   if (VARIABLE_WORDS[w]) return 'x';
   for (const p of PHRASES) {
@@ -228,15 +279,20 @@ function readNext(words, i) {
 
 /** Spacing like a printed answer: "2 x ²" → "2x²", "( a + b )" → "(a + b)". */
 function tidy(s) {
-  return s
+  const maths = /[=+−×÷²³]/u.test(s);
+  s = s.replace(new RegExp(VAR, 'g'), '');
+  s = s
     .replace(/(\d) (?=[a-zA-Z](?![a-zA-Z]))/g, '$1') // 2 x → 2x (not "2 apples")
     .replace(/ ([²³⁰¹⁴⁵⁶⁷⁸⁹%°])/gu, '$1')
     .replace(/([(√∛]) /gu, '$1')
     .replace(/ \)/g, ')')
     .replace(/(^|[(=+×÷<>≤≥≠] ?)− (?=[\da-z(√π])/gu, '$1−') // unary minus: "= −4", not "25 − 7"
-    .replace(/(\d) \/ (\d)/g, '$1/$2') // 3 by 4 → 3/4
+    .replace(/([\da-zA-Z]) \/ ([\da-zA-Z])/g, '$1/$2') // 3 by 4 → 3/4, a by b → a/b
     .replace(/\s+/g, ' ')
     .trim();
+  // "2a b" → 2ab, "3a² b" → 3a²b: single letters side by side in a maths line are one term
+  if (maths) s = s.replace(/(?<![\p{L}\d])(\d*[a-zA-Z][²³⁰¹⁴⁵⁶⁷⁸⁹]*) (?=[a-zA-Z](?![\p{L}]))/gu, '$1');
+  return s;
 }
 
 const SPEAK = [

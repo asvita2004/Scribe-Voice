@@ -3,6 +3,26 @@ import { optionLabel } from './languages.js';
 import { el, languageLabel, formatDateTime, formatDuration, END_REASONS } from './ui.js';
 import { renderFigure } from './figureview.js';
 import { BASE_MAPS, baseMapOf } from './basemaps.js';
+import { parseSheet, describe, SHEETS } from './sheets.js';
+import { renderSheet } from './sheetdraw.js';
+
+/** The graph or geometry sheet the student drew on, to scale. */
+function sheetOf(q) {
+  const s = parseSheet(q.answer);
+  if (!s) return null;
+  const box = el('div', { class: 'figure-box' });
+  renderSheet(box, q.answer, { title: `Question ${q.number} – ${SHEETS[s.kind].name}` });
+  return box;
+}
+
+/** The answer as text; a sheet's steps in words (without the stored coordinates). */
+function answerText(q) {
+  const s = parseSheet(q.answer);
+  if (!s) return q.answer;
+  const steps = s.items.map((it, i) => `${i + 1}. ${describe(it, s.kind)}`);
+  const nl = '\n';
+  return [s.other.trim(), steps.length ? `${SHEETS[s.kind].name}:${nl}${steps.join(nl)}` : ''].filter(Boolean).join(nl + nl);
+}
 
 /** The question's picture; for map / drawing answers, with the grid and the student's marks on it. */
 function figureOf(q) {
@@ -46,8 +66,9 @@ export function sheetParts(d) {
           ? el('p', { class: 'small', lang: d.exam.language }, q.options.map((o, i) => `(${optionLabel(d.exam.language, i)}) ${o}`).join('   '))
           : null,
         figureOf(q),
+        sheetOf(q),
         q.answer.trim()
-          ? el('div', { class: 'answer', lang: s.language, dir: 'auto' }, q.answer)
+          ? el('div', { class: 'answer', lang: s.language, dir: 'auto' }, answerText(q))
           : el('div', { class: 'answer empty-answer' }, 'No answer given.'),
       ),
     ),

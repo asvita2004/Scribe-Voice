@@ -162,6 +162,7 @@ How English commands work during a Tamil (or Hindi, Bengali…) answer:
 | Start / stop writing | Hey, start · Hey, stop |
 | Next / previous question | Hey, next question · Hey, previous question |
 | Read question 2 | Hey, read question two |
+| Jump to any question (also: tap its number in "All questions") | Hey, go to question 43 · Hey, go to question forty three · Hey, jump to question 43 · Hey, go to 43 · Hey, 43rd question |
 | Read my answer / last line | Hey, read my answer · Hey, read last line |
 | Delete last word / sentence | Hey, delete last word · Hey, delete last sentence |
 | Replace a word | Hey, replace Delhi with Mumbai |
@@ -176,6 +177,16 @@ How English commands work during a Tamil (or Hindi, Bengali…) answer:
 | Mark places on a map | Hey, mark Chennai at D7 · Hey, point at D7 → Hey, name it Chennai · Hey, mark Delhi at top right of C3 |
 | Adjust marks | Hey, little right / up · Hey, more left · Hey, move Chennai to E7 · Hey, remove Chennai · Hey, read my marks |
 | Map guide · close the map | Hey, map help · Hey, close map (Hey, undo brings it back) |
+
+| Graph paper | Hey, graph sheet · Hey, plot 2 comma 5 (several points at once) · Hey, x axis from minus 2 to 8 · Hey, join the points with a smooth curve / with straight lines · Hey, draw line x = 4 |
+| Geometry (ruler, compass, protractor) | Hey, geometry sheet · Hey, draw line BC 8 cm · Hey, angle 60 degrees at B · Hey, mark point A on BX at 5 cm · Hey, circle centre O radius 4 cm · Hey, arc centre B radius 5 cm · Hey, mark point P where the arcs meet · Hey, perpendicular bisector of BC · Hey, bisect angle ABC · Hey, midpoint of OP as M · Hey, perpendicular to BX at B · Hey, extend MD to meet the circle at A · Hey, join AB and AC · Hey, measure AB / angle ABC |
+| Fix · read back · close | Hey, remove last · Hey, read my graph / construction · Hey, graph help · Hey, close graph / geometry |
+
+**Graphs and geometry.** For any question, the student can open a **graph sheet** or a **geometry sheet**. The app works
+only as the student's instruments (graph paper, ruler, compass, protractor) and draws exactly what the student says,
+to scale. It never plots an equation, finds an answer or constructs a figure by itself. The student writes the table of
+values and the steps of construction as usual. A spoken guide in the student's language explains the commands. The
+answer sheet shows the graph or the construction, with the steps listed in words.
 
 **Built-in maps.** Any question without its own picture can use an outline **World** or **India** map (no place
 names). The map has a grid of squares named A1 to H8, and each square has 9 spots. When a map opens, a short guide is
